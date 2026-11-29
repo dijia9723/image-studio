@@ -1,0 +1,152 @@
+# Image Studio
+
+基于生图大模型的图片编辑工作台。支持导入模型服务商与模型参数，在工作台完成生图、编辑、批量处理，并对生成的图片进行下载与导出。
+
+应用基于 Wails v3 构建，可同时以**桌面应用**和**HTTP 服务端**两种形态运行：桌面模式通过 Wails 提供原生窗口与保存对话框，服务端模式只启动 Gin HTTP 服务，前端构建产物会被嵌入二进制。
+
+## 功能
+
+- **生成工作台**：文生图、图生图、蒙版局部重绘、批量编辑，支持尺寸、比例、GIF 帧数等参数。
+- **灵感中心**：内置提示词与风格示例，可一键带入工作台。
+- **素材库**：管理本地导入与生成的图片，支持单张/批量导出。
+- **项目**：按项目组织图片，支持导入、添加与移除。
+- **任务管理**：查看任务状态、取消排队任务、失败重试，防止重复提交。
+- **模型管理**：按「服务商 → 模型」组织配置，支持 OpenAI GPT Image、Gemini 及 OpenAI 兼容接口；修改共享连接前需结束相关任务。
+- **积分**：内置模型创建任务时预扣积分，失败或取消时退还；支持本地配置的一次性兑换码。
+
+## 技术栈
+
+| 层 | 技术 |
+| --- | --- |
+| 桌面容器 | Wails v3 |
+| 后端 | Go 1.26、Gin、GORM |
+| 数据库 | SQLite（纯 Go 驱动 `glebarez/sqlite`） |
+| 前端 | React 19、TypeScript、Vite 8 |
+| UI | Tailwind CSS 4、Radix UI、lucide-react、sonner |
+| 状态管理 | Zustand |
+| 构建 | Task（Taskfile）、pnpm |
+
+## 目录结构
+
+```
+image-studio/
+├── main.go                  # 桌面模式入口（Wails + 内嵌 HTTP 服务）
+├── go.mod
+├── Taskfile.yml             # 构建、打包、服务端模式等任务
+├── build/                   # Wails 平台构建配置与打包脚本
+├── docs/                    # 需求与配置说明
+├── server/
+│   ├── cmd/server/main.go   # 服务端模式入口（纯 HTTP）
+│   ├── config/              # config.yaml（本地，不入库）与模板
+│   ├── data/                # SQLite 数据库与图片（不入库）
+│   ├── internal/
+│   │   ├── bootstrap/       # 配置加载、依赖初始化
+│   │   ├── config/          # 配置结构与默认值
+│   │   ├── model/           # 数据模型与迁移
+│   │   ├── modules/         # credit / image / model / order / project / task
+│   │   ├── router/          # 路由与中间件
+│   │   └── shared/          # 日志、响应、错误码
+│   ├── shared/savedialog/   # 桌面端保存对话框注入点
+│   └── tests/               # 关键流程集成测试
+└── frontend/
+    ├── src/
+    │   ├── pages/           # create / inspiration / assets / projects / history / settings
+    │   ├── components/      # 布局与基础 UI 组件
+    │   ├── api/             # 接口封装
+    │   ├── store/           # Zustand 状态
+    │   └── routes/          # 路由与导航
+    └── vite.config.ts       # 开发服务器将 /api 代理到 127.0.0.1:19723
+```
+
+## 快速开始
+
+### 环境要求
+
+- Go 1.26+
+- Node.js 22+ 与 pnpm
+- [Task](https://taskfile.dev/)
+- Wails v3 CLI（构建桌面应用时需要）
+- 各平台 WebView 依赖（Windows 为 WebView2）
+
+### 1. 准备配置
+
+```bash
+cp server/config/config.example.yaml server/config/config.yaml
+```
+
+按需填写 `generation.openai_api_key`、`generation.gemini_api_key`，或通过环境变量注入：
+
+```bash
+IMAGE_STUDIO_OPENAI_API_KEY=sk-xxx
+IMAGE_STUDIO_GEMINI_API_KEY=xxx
+```
+
+首次启动会自动创建数据库、图片目录并执行迁移。
+
+### 2. 启动
+
+```bash
+# 桌面应用（开发模式，带热重载）
+task dev
+
+# 仅启动 HTTP 服务端
+task run:server
+
+# 仅开发前端（默认 http://127.0.0.1:9245，/api 代理到 19723）
+task dev:frontend
+```
+
+## 构建与打包
+
+```bash
+task build          # 构建当前平台桌面应用
+task package        # 打包安装包
+task build:server   # 构建无 GUI 的服务端二进制（bin/image-studio-server）
+task build:docker   # 构建服务端 Docker 镜像
+task run:docker     # 构建并运行镜像（默认映射 8080 端口）
+```
+
+## 配置说明
+
+配置位于 `server/config/config.yaml`，字段可参考 [config.example.yaml](server/config/config.example.yaml)：
+
+| 配置 | 说明 |
+| --- | --- |
+| `server.host` / `server.port` | HTTP 监听地址，默认 `127.0.0.1:19723` |
+| `server.allow_origins` | 允许的跨域来源 |
+| `storage.database` / `storage.images` | SQLite 与图片存储路径 |
+| `generation.cost_per_image` | 内置模型每张消耗的积分 |
+| `generation.openai_base_url` / `openai_api_key` | 内置 GPT Image 凭证，可指向兼容网关 |
+| `generation.gemini_base_url` / `gemini_api_key` | 内置 Gemini 凭证 |
+| `generation.upstream_timeout` | 单次上游生成请求的最长等待时间 |
+| `credits.redeem_codes` | 一次性兑换码及面额 |
+
+自定义模型不消耗工作台积分，费用由上游账户承担；其 API Key 在「设置 → 模型管理」中按服务商填写。
+
+## API 概览
+
+所有接口位于 `/api` 下，返回统一响应结构：
+
+| 模块 | 路径 |
+| --- | --- |
+| 健康检查 | `GET /api/health` |
+| 积分 | `GET /api/credits`、`GET /api/credits/logs`、`POST /api/credits/redeem` |
+| 服务商 | `GET/POST /api/providers`、`PUT/DELETE /api/providers/:id` |
+| 模型 | `GET/POST /api/models`、`PUT/DELETE /api/models/:id`、`PATCH /api/models/:id/visibility` |
+| 任务 | `GET/POST /api/tasks`、`GET/DELETE /api/tasks/:id`、`POST /api/tasks/:id/cancel`、`POST /api/tasks/:id/retry`、`POST /api/tasks/batch-edit` |
+| 图片 | `GET /api/images`、`GET /api/images/:id`、`GET /api/images/:id/file`、`GET/POST /api/images/:id/export`、`POST /api/images/export-batch` |
+| 项目 | `GET/POST /api/projects`、`DELETE /api/projects/:id`、`GET/POST /api/projects/:id/images`、`POST /api/projects/:id/images/import` |
+| 订单 | `GET /api/orders` |
+
+## 测试
+
+```bash
+go test ./...
+```
+
+集成测试位于 `server/tests`，覆盖接口、批量图片、导出、项目导入、服务商配置与跨域等关键流程。
+
+## 说明
+
+- `server/config/config.yaml`、`server/data/`、`frontend/dist/`、`bin/` 等已加入 `.gitignore`，不会提交到仓库。
+- 购买与支付尚未接入真实支付服务，订单仅支持查询；运营兑换码在本地配置中登记。
