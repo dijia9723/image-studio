@@ -1,0 +1,31 @@
+app:
+  name: Image Studio
+
+server:
+  host: 127.0.0.1
+  port: 19723
+  mode: debug
+  allow_origins:
+    - http://localhost:9245
+    - http://127.0.0.1:9245
+    - http://wails.localhost
+    - https://wails.localhost
+
+storage:
+  database: server/data/image-studio.db
+  images: server/data/images
+
+cloud:
+  base_url: ""
+  token: ""
+
+generation:
+  cost_per_image: 10
+  openai_base_url: https://api.openai.com/v1
+  openai_api_key: "" # 也可通过 IMAGE_STUDIO_OPENAI_API_KEY 注入
+  gemini_base_url: https://generativelanguage.googleapis.com/v1beta
+  gemini_api_key: "" # 留空时若配置了 gemini_base_url 则复用 openai_api_key；也可通过 IMAGE_STUDIO_GEMINI_API_KEY 注入
+  upstream_timeout: 30m # 单次上游生成请求的最长等待时间
+
+credits:
+  redeem_codes: {} # 由运营配置的一次性兑换码及其面额

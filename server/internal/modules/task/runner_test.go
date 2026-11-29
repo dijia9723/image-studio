@@ -1,0 +1,327 @@
+package task
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"image-studio/server/internal/config"
+	"image-studio/server/internal/model"
+	"image-studio/server/internal/modules/credit"
+	modelmodule "image-studio/server/internal/modules/model"
+)
+
+func setup(t *testing.T, generation config.GenerationConfig) (*Service, *Runner, *credit.Service) {
+	t.Helper()
+	dir := t.TempDir()
+	db, err := model.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	if err := model.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	models := modelmodule.NewService(db, generation)
+	return NewService(db, models), NewRunner(db, dir, models, slog.Default(), 0), credit.NewService(db)
+}
+
+func testAnimation(t *testing.T) []byte {
+	t.Helper()
+	var animation bytes.Buffer
+	palette := color.Palette{color.Black, color.White}
+	first := image.NewPaletted(image.Rect(0, 0, 16, 16), palette)
+	second := image.NewPaletted(first.Bounds(), palette)
+	second.SetColorIndex(0, 0, 1)
+	if err := gif.EncodeAll(&animation, &gif.GIF{Image: []*image.Paletted{first, second}, Delay: []int{12, 12}}); err != nil {
+		t.Fatal(err)
+	}
+	return animation.Bytes()
+}
+
+func TestCustomGIFAndBuiltinRefund(t *testing.T) {
+	animation := testAnimation(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/images/generations" {
+			t.Errorf("unexpected route %s", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") == "Bearer managed-key" {
+			http.Error(w, `{"error":{"message":"denied managed-key"}}`, http.StatusForbidden)
+			return
+		}
+		var p map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			t.Error(err)
+			return
+		}
+		for field, want := range map[string]any{"model": "custom-animation", "output_format": "gif", "n": float64(2), "frame_count": float64(2), "frame_duration_ms": float64(120), "purpose": "draft"} {
+			if p[field] != want {
+				t.Errorf("%s=%v, want %v", field, p[field], want)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string][]byte{{"b64_json": animation}, {"b64_json": animation}}})
+	}))
+	defer upstream.Close()
+	ctx := context.Background()
+	service, runner, credits := setup(t, config.GenerationConfig{CostPerImage: 7, OpenAIBaseURL: upstream.URL, OpenAIAPIKey: "managed-key"})
+	mdl, err := service.models.Save(ctx, 0, modelmodule.Input{Name: "Animated", RemoteModel: "custom-animation", Provider: modelmodule.GPTImage, BaseURL: upstream.URL + "/v1/images/generations", SupportsGIF: true, Params: `{"purpose":"draft"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := service.Create(ctx, 0, mdl.ID, "animation", `{"format":"gif","size":"auto","count":2,"frame_count":2,"frame_duration_ms":120}`, model.TaskInput{})
+	if err != nil || item.CreditsCharged == nil || *item.CreditsCharged != 0 {
+		t.Fatalf("custom submit %+v, %v", item, err)
+	}
+	if err := runner.processNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	item, err = service.Get(ctx, item.ID)
+	if err != nil || item.Status != model.TaskSucceeded || len(item.ImageIDs) != 2 {
+		t.Fatalf("custom result %+v, %v", item, err)
+	}
+	for _, id := range item.ImageIDs {
+		var result model.Image
+		if err := service.db.First(&result, id).Error; err != nil {
+			t.Fatal(err)
+		}
+		binary, err := os.ReadFile(result.Path)
+		if err != nil || result.Format != "gif" || !bytes.Equal(binary, animation) {
+			t.Fatalf("animation changed: %+v, %v", result, err)
+		}
+	}
+	logs, err := credits.Logs(ctx, 20)
+	if err != nil || len(logs) != 0 {
+		t.Fatalf("custom credit logs = %v, %v", logs, err)
+	}
+
+	if err := credits.Add(ctx, 20, "operator"); err != nil {
+		t.Fatal(err)
+	}
+	built, err := service.Create(ctx, 0, -1, "image", `{"count":2}`, model.TaskInput{})
+	if err != nil || built.CreditsCharged == nil || *built.CreditsCharged != 14 {
+		t.Fatalf("built-in submit: %+v, %v", built, err)
+	}
+	account, _ := credits.Balance(ctx)
+	if account.Balance != 6 {
+		t.Fatalf("expected precharge, got %d", account.Balance)
+	}
+	if err := runner.processNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := service.Get(ctx, built.ID)
+	if err != nil || failed.Status != model.TaskFailed || failed.Error != "上游 HTTP 403 denied [已隐藏]" {
+		t.Fatalf("failed built-in: %+v, %v", failed, err)
+	}
+	account, _ = credits.Balance(ctx)
+	if account.Balance != 20 {
+		t.Fatalf("expected refund, got %d", account.Balance)
+	}
+	retry, err := service.Retry(ctx, built.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := service.Cancel(ctx, retry.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	account, _ = credits.Balance(ctx)
+	if account.Balance != 20 {
+		t.Fatalf("expected a single cancellation refund, got %d", account.Balance)
+	}
+}
+
+func TestGIFEditKeepsActualOutputFormats(t *testing.T) {
+	const gateway = "http://cn.iotwq.top/v1"
+	const params = `{"format":"gif","size":"auto","count":3,"frame_count":2,"frame_duration_ms":120}`
+	source := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	var pngPhoto, jpegPhoto bytes.Buffer
+	if err := png.Encode(&pngPhoto, source); err != nil {
+		t.Fatal(err)
+	}
+	if err := jpeg.Encode(&jpegPhoto, source, nil); err != nil {
+		t.Fatal(err)
+	}
+	outputs := []struct {
+		format string
+		data   []byte
+	}{
+		{"gif", testAnimation(t)},
+		{"png", pngPhoto.Bytes()},
+		{"jpg", jpegPhoto.Bytes()},
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "cn.iotwq.top" || r.URL.Path != "/v1/images/edits" {
+			t.Errorf("unexpected upstream %s%s", r.Host, r.URL.Path)
+		}
+		for field, want := range map[string]string{"output_format": "gif", "n": "3", "frame_count": "2", "frame_duration_ms": "120"} {
+			if got := r.FormValue(field); got != want {
+				t.Errorf("%s=%q, want %q", field, got, want)
+			}
+		}
+		part, _, err := r.FormFile("image")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer part.Close()
+		if data, err := io.ReadAll(part); err != nil || !bytes.Equal(data, pngPhoto.Bytes()) {
+			t.Errorf("reference image changed: %v", err)
+		}
+		var data []map[string][]byte
+		for _, output := range outputs {
+			data = append(data, map[string][]byte{"b64_json": output.data})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer upstream.Close()
+
+	ctx := context.Background()
+	service, runner, _ := setup(t, config.GenerationConfig{OpenAIBaseURL: gateway, OpenAIAPIKey: "gateway-key"})
+	proxyURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
+	t.Cleanup(transport.CloseIdleConnections)
+	runner.client.Transport = transport
+
+	provider, err := service.models.SaveProvider(ctx, 0, modelmodule.ProviderInput{Name: "Images", Protocol: modelmodule.GPTImage, BaseURL: gateway})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := model.TaskInput{Image: pngPhoto.Bytes(), MIME: "image/png"}
+	for _, remote := range []string{"gpt-image-2.6-sunburst", "gpt-image-2.6-flare"} {
+		t.Run(remote, func(t *testing.T) {
+			modelInput := modelmodule.Input{Name: remote, RemoteModel: remote, ProviderID: &provider.ID, SupportsEdit: true, SupportsGIF: true}
+			mdl, err := service.models.Save(ctx, 0, modelInput)
+			if err != nil || !mdl.SupportsGIF {
+				t.Fatalf("gateway capability: %+v, %v", mdl, err)
+			}
+			item, err := service.Create(ctx, 0, mdl.ID, "animation", params, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := runner.processNext(ctx); err != nil {
+				t.Fatal(err)
+			}
+			item, err = service.Get(ctx, item.ID)
+			if err != nil || item.Status != model.TaskSucceeded || len(item.ImageIDs) != len(outputs) {
+				t.Fatalf("GIF edit did not keep all returned images: %+v, %v", item, err)
+			}
+			for i, id := range item.ImageIDs {
+				want := outputs[i]
+				var result model.Image
+				if err := service.db.First(&result, id).Error; err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(result.Path)
+				if err != nil || result.Format != want.format || filepath.Ext(result.FileName) != "."+want.format || !bytes.Equal(data, want.data) {
+					t.Fatalf("original %s not preserved: %+v, %v", want.format, result, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCustomImageEditing(t *testing.T) {
+	var photo bytes.Buffer
+	if err := png.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range []string{modelmodule.Compatible, modelmodule.Gemini} {
+		t.Run(provider, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch provider {
+				case modelmodule.Compatible:
+					if r.URL.Path != "/proxy/v1/images/edits" {
+						t.Errorf("route %s", r.URL.Path)
+					}
+					for _, field := range []string{"image", "mask"} {
+						part, header, err := r.FormFile(field)
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						if header.Header.Get("Content-Type") != "image/png" {
+							t.Errorf("incorrect MIME for %s", field)
+						}
+						binary, err := io.ReadAll(part)
+						_ = part.Close()
+						if err != nil || !bytes.Equal(binary, photo.Bytes()) {
+							t.Errorf("wrong %s", field)
+						}
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string][]byte{{"b64_json": photo.Bytes()}}})
+				case modelmodule.Gemini:
+					if r.URL.Path != "/v1beta/models/demo-image:generateContent" {
+						t.Errorf("unexpected Gemini route %s", r.URL.Path)
+					}
+					if r.Header.Get("x-goog-api-key") != "my-gemini-key" {
+						t.Error("no Gemini credential")
+					}
+					var request struct {
+						Contents []struct {
+							Parts []struct {
+								Text       string
+								InlineData struct{ Data []byte }
+							}
+						}
+					}
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Error(err)
+						return
+					}
+					if len(request.Contents) != 1 || len(request.Contents[0].Parts) != 2 || !bytes.Equal(request.Contents[0].Parts[1].InlineData.Data, photo.Bytes()) {
+						t.Error("Gemini edit did not send input image")
+					}
+					data, _ := json.Marshal(photo.Bytes())
+					_, _ = fmt.Fprintf(w, `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":%s}}]}}]}`, data)
+				}
+			}))
+			defer upstream.Close()
+			ctx := context.Background()
+			service, runner, _ := setup(t, config.GenerationConfig{})
+			key := "my-gemini-key"
+			base := upstream.URL
+			input := model.TaskInput{Image: photo.Bytes(), MIME: "image/png"}
+			if provider == modelmodule.Compatible {
+				base += "/proxy/v1"
+				input.Mask = photo.Bytes()
+			}
+			current, err := service.models.Save(ctx, 0, modelmodule.Input{Name: "Editor", Provider: provider, BaseURL: base, APIKey: &key, RemoteModel: "demo-image", SupportsEdit: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			task, err := service.Create(ctx, 0, current.ID, "make it brighter", "", input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := runner.processNext(ctx); err != nil {
+				t.Fatal(err)
+			}
+			task, err = service.Get(ctx, task.ID)
+			if err != nil || task.Status != model.TaskSucceeded {
+				t.Fatalf("%+v, %v", task, err)
+			}
+		})
+	}
+}

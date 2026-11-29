@@ -1,0 +1,378 @@
+package task
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net"
+	"net/http"
+	"net/textproto"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"image-studio/server/internal/model"
+	modelmodule "image-studio/server/internal/modules/model"
+)
+
+const maxImageBytes = 32 << 20
+
+func upstreamClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return http.ErrUseLastResponse
+			}
+			original := via[0]
+			if original.Method != http.MethodGet && (req.Method != original.Method || req.URL.Host != original.URL.Host || req.URL.Scheme != original.URL.Scheme) {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
+	}
+}
+
+func (r *Runner) generate(ctx context.Context, taskID int64, mdl model.Model, prompt string, p genParams, input model.TaskInput) ([][]byte, error) {
+	endpoint, err := modelmodule.ParseURL(mdl.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	body := make(map[string]any)
+	if mdl.Params != "" && json.Unmarshal([]byte(mdl.Params), &body) != nil {
+		return nil, errors.New("模型的扩展参数不是有效 JSON")
+	}
+	if body == nil {
+		body = make(map[string]any)
+	}
+	endpoint.Path = strings.TrimRight(endpoint.Path, "/")
+	endpoint.RawPath = ""
+
+	if mdl.Provider == modelmodule.Gemini {
+		if endpoint.Path == "" {
+			endpoint.Path = "/v1beta"
+		}
+		if !strings.HasSuffix(endpoint.Path, ":generateContent") {
+			name := strings.TrimPrefix(mdl.RemoteModel, "models/")
+			if strings.ContainsAny(name, "/:?%#") {
+				return nil, errors.New("Gemini 模型 ID 无效")
+			}
+			endpoint.Path = path.Join(endpoint.Path, "models", name) + ":generateContent"
+		}
+		applyGeminiSize(body, p.Size)
+		return r.generateGemini(ctx, taskID, endpoint.String(), mdl.APIKey, body, prompt, input)
+	}
+
+	imageRoute := strings.HasSuffix(endpoint.Path, "/images/generations") || strings.HasSuffix(endpoint.Path, "/images/edits")
+	if imageRoute {
+		endpoint.Path = path.Dir(path.Dir(endpoint.Path))
+	}
+	if endpoint.Path == "" && !imageRoute {
+		endpoint.Path = "/v1"
+	}
+	operation := "generations"
+	if len(input.Image) > 0 {
+		operation = "edits"
+	}
+	endpoint.Path = path.Join(endpoint.Path, "images", operation)
+
+	for _, field := range []string{"model", "prompt", "n", "image", "image[]", "mask", "stream", "partial_images", "frame_count", "frame_duration_ms"} {
+		delete(body, field)
+	}
+	body["model"], body["prompt"], body["n"] = mdl.RemoteModel, prompt, p.Count
+	for key, value := range map[string]string{"size": p.Size, "quality": p.Quality, "background": p.Background, "moderation": p.Moderation, "complexity": p.Complexity, "output_format": p.Format} {
+		if value != "" {
+			body[key] = value
+		}
+	}
+	if mdl.Provider == modelmodule.GPTImage {
+		delete(body, "response_format")
+	}
+	if p.Format == "gif" {
+		delete(body, "output_compression")
+		body["frame_count"], body["frame_duration_ms"] = p.FrameCount, p.FrameDuration
+	} else if p.Compression != nil {
+		body["output_compression"] = *p.Compression
+	}
+	if specified, _ := body["output_format"].(string); specified == "gif" && !mdl.SupportsGIF {
+		return nil, errors.New("请在模型配置中启用 GIF")
+	}
+
+	data, contentType, err := encodeImageRequest(body, input)
+	if err != nil {
+		return nil, err
+	}
+	response, err := r.post(ctx, taskID, endpoint.String(), "Authorization", bearer(mdl.APIKey), contentType, data)
+	if err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		Data []struct {
+			B64JSON string `json:"b64_json"`
+			URL     string `json:"url"`
+		}
+	}
+	if err := json.Unmarshal(response, &parsed); err != nil {
+		return nil, errors.New("上游未返回有效的图片响应")
+	}
+	if len(parsed.Data) != p.Count {
+		return nil, fmt.Errorf("上游返回 %d 张图片，任务请求了 %d 张", len(parsed.Data), p.Count)
+	}
+	var images [][]byte
+	for _, item := range parsed.Data {
+		var data []byte
+		var err error
+		switch {
+		case item.B64JSON != "":
+			data, err = base64.StdEncoding.DecodeString(item.B64JSON)
+		case item.URL != "":
+			data, err = r.download(ctx, item.URL)
+		default:
+			err = errors.New("图片结果缺少 Base64 数据或下载地址")
+		}
+		if err != nil {
+			return nil, err
+		}
+		images = append(images, data)
+	}
+	return images, nil
+}
+
+func encodeImageRequest(body map[string]any, input model.TaskInput) ([]byte, string, error) {
+	if len(input.Image) == 0 {
+		data, err := json.Marshal(body)
+		return data, "application/json", err
+	}
+	var buffer bytes.Buffer
+	writer := multipart.NewWriter(&buffer)
+	for key, value := range body {
+		field, ok := value.(string)
+		if !ok {
+			encoded, err := json.Marshal(value)
+			if err != nil {
+				return nil, "", err
+			}
+			field = string(encoded)
+		}
+		if err := writer.WriteField(key, field); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := writeImagePart(writer, "image", input.MIME, input.Image); err != nil {
+		return nil, "", err
+	}
+	if len(input.Mask) > 0 {
+		if err := writeImagePart(writer, "mask", "image/png", input.Mask); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, "", err
+	}
+	return buffer.Bytes(), writer.FormDataContentType(), nil
+}
+
+func writeImagePart(writer *multipart.Writer, field, mimeType string, data []byte) error {
+	part, err := writer.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": {fmt.Sprintf(`form-data; name=%q; filename=%q`, field, field+"."+strings.TrimPrefix(mimeType, "image/"))},
+		"Content-Type":        {mimeType},
+	})
+	if err != nil {
+		return err
+	}
+	_, err = part.Write(data)
+	return err
+}
+
+func (r *Runner) generateGemini(ctx context.Context, taskID int64, endpoint, key string, body map[string]any, prompt string, input model.TaskInput) ([][]byte, error) {
+	parts := []map[string]any{{"text": prompt}}
+	if len(input.Image) > 0 {
+		parts = append(parts, map[string]any{"inlineData": map[string]any{"mimeType": input.MIME, "data": input.Image}})
+	}
+	body["contents"] = []map[string]any{{"role": "user", "parts": parts}}
+	settings, _ := body["generationConfig"].(map[string]any)
+	if settings == nil {
+		settings = make(map[string]any)
+	}
+	settings["responseModalities"] = []string{"TEXT", "IMAGE"}
+	body["generationConfig"] = settings
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	data, err := r.post(ctx, taskID, endpoint, "x-goog-api-key", key, "application/json", payload)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Candidates []struct {
+			FinishReason string
+			Content      struct {
+				Parts []struct {
+					InlineData struct {
+						Data     []byte
+						MIMEType string
+					}
+					Thought bool
+				}
+			}
+		}
+		PromptFeedback struct{ BlockReason string }
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, errors.New("Gemini 未返回有效响应")
+	}
+	for _, candidate := range result.Candidates {
+		for _, part := range candidate.Content.Parts {
+			if !part.Thought && strings.HasPrefix(part.InlineData.MIMEType, "image/") && len(part.InlineData.Data) > 0 {
+				return [][]byte{part.InlineData.Data}, nil
+			}
+		}
+	}
+	reason := result.PromptFeedback.BlockReason
+	if reason == "" && len(result.Candidates) > 0 {
+		reason = result.Candidates[0].FinishReason
+	}
+	if reason != "" {
+		return nil, fmt.Errorf("Gemini 未返回图片（%s）", reason)
+	}
+	return nil, errors.New("Gemini 未返回图片")
+}
+
+func applyGeminiSize(body map[string]any, size string) {
+	if size == "" || size == "auto" {
+		return
+	}
+	parts := imageSize.FindStringSubmatch(size)
+	if parts == nil {
+		return
+	}
+	width, _ := strconv.Atoi(parts[1])
+	height, _ := strconv.Atoi(parts[2])
+	settings, _ := body["generationConfig"].(map[string]any)
+	if settings == nil {
+		settings = make(map[string]any)
+	}
+	imageConfig, _ := settings["imageConfig"].(map[string]any)
+	if imageConfig == nil {
+		imageConfig = make(map[string]any)
+	}
+	imageConfig["aspectRatio"] = fmt.Sprintf("%d:%d", width/gcd(width, height), height/gcd(width, height))
+	if tier := resolutionTier(width, height); tier != "" {
+		imageConfig["imageSize"] = tier
+	} else {
+		delete(imageConfig, "imageSize")
+	}
+	settings["imageConfig"] = imageConfig
+	body["generationConfig"] = settings
+}
+
+func resolutionTier(width, height int) string {
+	side := max(width, height)
+	switch {
+	case side >= 4096:
+		return "4K"
+	case side >= 2048:
+		return "2K"
+	default:
+		return ""
+	}
+}
+
+func gcd(a, b int) int {
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return a
+}
+
+func isTimeout(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func bearer(key string) string {
+	if key == "" {
+		return ""
+	}
+	return "Bearer " + key
+}
+
+func (r *Runner) post(ctx context.Context, taskID int64, endpoint, authHeader, auth, contentType string, data []byte) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
+	if err != nil {
+		return nil, errors.New("无法构造上游请求")
+	}
+	request.Header.Set("Content-Type", contentType)
+	request.Header.Set("Accept", "application/json")
+	if auth != "" {
+		request.Header.Set(authHeader, auth)
+	} else {
+		authHeader = ""
+	}
+	secret := strings.TrimPrefix(auth, "Bearer ")
+	recorded := r.recordRequest(ctx, taskID, endpoint, authHeader, contentType, data, secret)
+	response, err := r.client.Do(request)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || isTimeout(err) {
+			return nil, fmt.Errorf("上游响应超时（%s），请稍后重试或缩短生成参数", r.timeout)
+		}
+		msg := err.Error()
+		if auth != "" {
+			msg = strings.ReplaceAll(msg, strings.TrimPrefix(auth, "Bearer "), "[已隐藏]")
+		}
+		if len(msg) > 240 {
+			msg = msg[:240]
+		}
+		return nil, fmt.Errorf("连接上游失败：%s，请检查 Base URL 与网络", msg)
+	}
+	defer response.Body.Close()
+	var responseBody []byte
+	if recorded {
+		defer func() {
+			r.recordResponse(ctx, taskID, response, responseBody, secret)
+		}()
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		responseBody, _ = io.ReadAll(io.LimitReader(response.Body, 64<<10))
+		var failure struct{ Error struct{ Message string } }
+		_ = json.NewDecoder(bytes.NewReader(responseBody)).Decode(&failure)
+		msg := failure.Error.Message
+		if auth != "" {
+			msg = strings.ReplaceAll(msg, strings.TrimPrefix(auth, "Bearer "), "[已隐藏]")
+		}
+		return nil, fmt.Errorf("上游 HTTP %d %s", response.StatusCode, msg)
+	}
+	responseBody, err = readLimited(response.Body, 4*maxImageBytes*4/3+(1<<20))
+	return responseBody, err
+}
+
+func (r *Runner) download(ctx context.Context, rawURL string) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil || (request.URL.Scheme != "https" && request.URL.Scheme != "http") || request.URL.User != nil {
+		return nil, errors.New("上游返回了无效的图片下载地址")
+	}
+	response, err := r.client.Do(request)
+	if err != nil {
+		return nil, errors.New("下载上游图片失败")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("下载图片失败，HTTP %d", response.StatusCode)
+	}
+	return readLimited(response.Body, maxImageBytes)
+}
+
+func readLimited(reader io.Reader, maxBytes int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+	if int64(len(data)) > maxBytes {
+		return nil, errors.New("上游文件超过工作台大小限制")
+	}
+	return data, err
+}

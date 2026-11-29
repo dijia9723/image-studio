@@ -1,0 +1,302 @@
+package modelmodule
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"image-studio/server/internal/config"
+	"image-studio/server/internal/model"
+)
+
+const (
+	Compatible = "openai"
+	GPTImage   = "gpt-image"
+	Gemini     = "gemini"
+)
+
+var (
+	ErrInvalid = errors.New("invalid model configuration")
+	ErrBuiltin = errors.New("built-in configuration")
+	ErrInUse   = errors.New("configuration in use")
+)
+
+type Service struct {
+	db       *gorm.DB
+	builtins []model.Provider
+	presets  []model.Model
+}
+
+func NewService(db *gorm.DB, cfg config.GenerationConfig) *Service {
+	key := strings.TrimSpace(cfg.OpenAIAPIKey)
+	if key == "" {
+		key = strings.TrimSpace(os.Getenv("IMAGE_STUDIO_OPENAI_API_KEY"))
+	}
+	provider := describeProvider(model.Provider{
+		ID: -1, Name: "内置 OpenAI", Protocol: GPTImage, Builtin: true,
+		BaseURL: defaultBaseURL(GPTImage, cfg.OpenAIBaseURL), APIKey: key,
+	})
+	presets := []model.Model{
+		{ID: -1, Name: "GPT Image 2.6 Sunburst", RemoteModel: "gpt-image-2.6-sunburst", Visible: true},
+		{ID: -2, Name: "GPT Image 2.6 Flare", RemoteModel: "gpt-image-2.6-flare", Visible: true},
+	}
+	for i := range presets {
+		presets[i].ProviderID = &provider.ID
+		presets[i].Connection = &provider
+		presets[i].SupportsEdit, presets[i].SupportsGIF = true, true
+		presets[i].CreditCost = max(1, cfg.CostPerImage)
+		presets[i] = describeModel(presets[i])
+	}
+	return &Service{db: db, builtins: []model.Provider{provider}, presets: presets}
+}
+
+type Input struct {
+	Name         string  `json:"name"`
+	ProviderID   *int64  `json:"provider_id"`
+	Provider     string  `json:"provider"`
+	BaseURL      string  `json:"base_url"`
+	APIKey       *string `json:"api_key"`
+	RemoteModel  string  `json:"remote_model"`
+	Params       string  `json:"params"`
+	SupportsEdit bool    `json:"supports_edit"`
+	SupportsGIF  bool    `json:"supports_gif"`
+}
+
+func (s *Service) List(ctx context.Context) ([]model.Model, error) {
+	items := make([]model.Model, 0)
+	if err := s.db.WithContext(ctx).Preload("Connection").Order("id DESC").Find(&items).Error; err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i] = describeModel(items[i])
+	}
+	presets := make([]model.Model, len(s.presets))
+	copy(presets, s.presets)
+	hidden, err := s.hiddenBuiltins(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range presets {
+		presets[i].Visible = !hidden[presets[i].ID]
+	}
+	return append(items, presets...), nil
+}
+
+func (s *Service) hiddenBuiltins(ctx context.Context) (map[int64]bool, error) {
+	var ids []int64
+	if err := s.db.WithContext(ctx).Model(&model.HiddenModel{}).Pluck("model_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	hidden := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		hidden[id] = true
+	}
+	return hidden, nil
+}
+
+func (s *Service) Get(db *gorm.DB, id int64) (model.Model, error) {
+	for _, item := range s.presets {
+		if item.ID == id {
+			var count int64
+			if err := db.Model(&model.HiddenModel{}).Where("model_id = ?", id).Count(&count).Error; err != nil {
+				return item, err
+			}
+			item.Visible = count == 0
+			return item, nil
+		}
+	}
+	var item model.Model
+	err := db.Preload("Connection").First(&item, id).Error
+	return describeModel(item), err
+}
+
+func describeModel(item model.Model) model.Model {
+	if item.Connection == nil {
+		return item
+	}
+	provider := describeProvider(*item.Connection)
+	item.ProviderName = provider.Name
+	item.Provider = provider.Protocol
+	item.BaseURL = provider.BaseURL
+	item.APIKey = provider.APIKey
+	item.HasAPIKey = provider.HasAPIKey
+	item.Builtin = provider.Builtin
+	item.Available = provider.Available && item.RemoteModel != ""
+	if item.Provider == Gemini {
+		item.SupportsEdit, item.SupportsGIF = true, false
+	}
+	return item
+}
+
+func (s *Service) Save(ctx context.Context, id int64, input Input) (model.Model, error) {
+	var item model.Model
+	if id < 0 {
+		return item, ErrBuiltin
+	}
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if id != 0 {
+			if err := tx.Preload("Connection").First(&item, id).Error; err != nil {
+				return err
+			}
+			if err := ensureIdle(tx.Where("model_id = ?", id)); err != nil {
+				return err
+			}
+		}
+		item.Name = strings.TrimSpace(input.Name)
+		item.RemoteModel = strings.TrimSpace(input.RemoteModel)
+		item.SupportsEdit, item.SupportsGIF = input.SupportsEdit, input.SupportsGIF
+		var extras map[string]json.RawMessage
+		if raw := strings.TrimSpace(input.Params); raw != "" {
+			if json.Unmarshal([]byte(raw), &extras) != nil || extras == nil {
+				return fmt.Errorf("%w: 扩展参数必须是 JSON 对象", ErrInvalid)
+			}
+		}
+		if item.RemoteModel == "" {
+			_ = json.Unmarshal(extras["model"], &item.RemoteModel)
+			item.RemoteModel = strings.TrimSpace(item.RemoteModel)
+		}
+		if item.Name == "" || item.RemoteModel == "" || strings.ContainsAny(item.RemoteModel, "\r\n") {
+			return fmt.Errorf("%w: 请填写显示名称和上游模型 ID", ErrInvalid)
+		}
+		delete(extras, "model")
+		item.Params = ""
+		if len(extras) > 0 {
+			encoded, err := json.Marshal(extras)
+			if err != nil {
+				return err
+			}
+			item.Params = string(encoded)
+		}
+		provider, err := resolveProvider(tx, item, input)
+		if err != nil {
+			return err
+		}
+		item.ProviderID, item.Connection = &provider.ID, &provider
+		if id == 0 {
+			item.Visible = true
+			item.CreatedAt = time.Now().Format(time.RFC3339Nano)
+			return tx.Omit("Connection").Create(&item).Error
+		}
+		return tx.Omit("Connection").Save(&item).Error
+	})
+	return describeModel(item), err
+}
+
+func resolveProvider(tx *gorm.DB, item model.Model, input Input) (model.Provider, error) {
+	var provider model.Provider
+	if input.ProviderID != nil {
+		if *input.ProviderID <= 0 {
+			return provider, fmt.Errorf("%w: 请选择一个自定义服务商", ErrInvalid)
+		}
+		err := tx.First(&provider, *input.ProviderID).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return provider, fmt.Errorf("%w: 所选服务商已不存在", ErrInvalid)
+		}
+		return provider, err
+	}
+	if input.Provider == "" {
+		if item.Connection != nil {
+			return *item.Connection, nil
+		}
+		return provider, fmt.Errorf("%w: 请选择服务商", ErrInvalid)
+	}
+	// 兼容旧客户端。旧接口修改连接时，模型改用匹配的服务商。
+	protocol := strings.TrimSpace(input.Provider)
+	key := ""
+	if input.APIKey != nil {
+		key = strings.TrimSpace(*input.APIKey)
+	} else if item.Connection != nil {
+		key = item.Connection.APIKey
+	}
+	provider = model.Provider{Name: item.Name, Protocol: protocol, BaseURL: defaultBaseURL(protocol, input.BaseURL), APIKey: key}
+	if err := validateProvider(provider); err != nil {
+		return provider, err
+	}
+	match := tx.Where("protocol = ? AND base_url = ? AND api_key = ?", protocol, provider.BaseURL, key)
+	var existing model.Provider
+	if err := match.First(&existing).Error; err == nil {
+		return existing, nil
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return provider, err
+	}
+	provider.CreatedAt = time.Now().Format(time.RFC3339Nano)
+	err := tx.Create(&provider).Error
+	return provider, err
+}
+
+func (s *Service) SetVisible(ctx context.Context, id int64, visible bool) (model.Model, error) {
+	if id < 0 {
+		var preset *model.Model
+		for i := range s.presets {
+			if s.presets[i].ID == id {
+				preset = &s.presets[i]
+				break
+			}
+		}
+		if preset == nil {
+			return model.Model{}, gorm.ErrRecordNotFound
+		}
+		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if visible {
+				return tx.Where("model_id = ?", id).Delete(&model.HiddenModel{}).Error
+			}
+			row := model.HiddenModel{ModelID: id}
+			return tx.FirstOrCreate(&row).Error
+		})
+		item := *preset
+		item.Visible = visible
+		return item, err
+	}
+	var item model.Model
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Preload("Connection").First(&item, id).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.Model{}).Where("id = ?", id).Update("visible", visible).Error; err != nil {
+			return err
+		}
+		item.Visible = visible
+		return nil
+	})
+	return describeModel(item), err
+}
+
+func (s *Service) Delete(ctx context.Context, id int64) error {
+	if id < 0 {
+		return ErrBuiltin
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := ensureIdle(tx.Where("model_id = ?", id)); err != nil {
+			return err
+		}
+		return deleteRecord(tx, &model.Model{}, id)
+	})
+}
+
+func deleteRecord(tx *gorm.DB, record any, id int64) error {
+	result := tx.Delete(record, id)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+func ensureIdle(query *gorm.DB) error {
+	var count int64
+	if err := query.Model(&model.Task{}).Where("status IN ?", []string{model.TaskQueued, model.TaskRunning}).Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return ErrInUse
+	}
+	return nil
+}

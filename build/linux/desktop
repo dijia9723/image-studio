@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=Image Studio
+Comment=基于生图大模型的图片编辑工作台
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/image-studio %u
+Terminal=false
+Type=Application
+Icon=image-studio
+Categories=Utility;
+StartupWMClass=image-studio
+
+ 
