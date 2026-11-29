@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { ArrowUpRight, GitBranch } from 'lucide-react'
 import { toast } from 'sonner'
+import { version } from '../../../package.json'
 import ModelsPanel from './ModelsPanel'
 import { PageShell } from '@/components/PageShell'
 import { Badge } from '@/components/ui/badge'
@@ -18,13 +20,16 @@ import { formatTime } from '@/lib/format'
 import { ASPECT_RATIOS, RESOLUTIONS, ratioFromSize, resolutionFromSize, sizeFor } from '@/lib/sizes'
 import { PREFERENCES_KEY, useStudioStore } from '@/store/useStudioStore'
 
-type Tab = 'usage' | 'models' | 'prefs'
+type Tab = 'usage' | 'models' | 'prefs' | 'about'
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'usage', label: '账户与用量' },
   { key: 'models', label: '模型管理' },
   { key: 'prefs', label: '生成偏好' },
+  { key: 'about', label: '关于' },
 ]
+
+const REPO_URL = 'https://github.com/dijia9723/image-studio'
 
 function UsagePanel() {
   const balance = useStudioStore((state) => state.balance)
@@ -210,8 +215,8 @@ function PrefsPanel() {
         </div>
         <div>
           <p className="mb-2 text-[10px] text-muted-foreground">默认格式</p>
-          <div className="grid grid-cols-3 gap-2">
-            {['PNG', 'JPEG', 'WebP'].map((option) => (
+          <div className="grid grid-cols-4 gap-2">
+            {['PNG', 'JPEG', 'WebP', 'Base64'].map((option) => (
               <Button key={option} variant={format === option ? 'default' : 'outline'} size="sm" className="text-[11px]" onClick={() => apply({ format: option })}>
                 {option}
               </Button>
@@ -223,12 +228,46 @@ function PrefsPanel() {
   )
 }
 
+function AboutPanel() {
+  return (
+    <div className="max-w-2xl space-y-5">
+      <Card className="gap-3 p-5 py-5">
+        <div className="flex items-center gap-3">
+          <img src="/image-studio-logo.png" alt="Image Studio" className="size-11 rounded-lg" />
+          <div>
+            <h2 className="text-sm font-medium">Image Studio</h2>
+            <p className="text-[10px] text-muted-foreground">版本 {version}</p>
+          </div>
+        </div>
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          基于生图大模型的图片编辑工作台。支持导入模型服务商与模型参数，在工作台完成生图、编辑、批量处理，并对生成的图片进行下载与导出。
+        </p>
+      </Card>
+
+      <section className="rounded-lg border border-border p-5">
+        <h3 className="text-sm font-medium">开源仓库</h3>
+        <p className="mt-1 text-[11px] text-muted-foreground">问题反馈、功能建议与更新日志见 GitHub 仓库。</p>
+        <a
+          href={REPO_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-[#a79eff] hover:text-[#b7afff]"
+        >
+          <GitBranch className="size-3.5" aria-hidden="true" />
+          github.com/dijia9723/image-studio
+          <ArrowUpRight className="size-3" aria-hidden="true" />
+        </a>
+      </section>
+    </div>
+  )
+}
+
 export default function SettingsPage() {
   const [params, setParams] = useSearchParams()
   const tab = TABS.find((item) => item.key === params.get('tab'))?.key ?? 'usage'
 
   return (
-    <PageShell label="Preferences" title="设置" description="管理账户积分、模型和默认生成参数">
+    <PageShell label="Preferences" title="设置" description="管理账户积分、模型、生成偏好和项目信息">
       <Tabs value={tab} onValueChange={(value) => setParams({ tab: value })} orientation="vertical" className="grid gap-6 lg:grid-cols-[190px_1fr]">
         <TabsList className="h-fit w-full flex-col items-stretch rounded-none border-r border-border bg-transparent p-0 pr-4 lg:w-[190px]">
           {TABS.map((item) => (
@@ -245,6 +284,7 @@ export default function SettingsPage() {
           {tab === 'usage' && <UsagePanel />}
           {tab === 'models' && <ModelsPanel />}
           {tab === 'prefs' && <PrefsPanel />}
+          {tab === 'about' && <AboutPanel />}
         </div>
       </Tabs>
     </PageShell>

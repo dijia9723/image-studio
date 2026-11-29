@@ -97,7 +97,7 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
   const gemini = selected?.provider === 'gemini'
   const advanced = gpt && /^gpt-image-2\.[56]-/.test(selected.remote_model)
   const gif = Boolean(selected?.supports_gif && state.format === 'GIF')
-  const formats = gpt ? ['PNG', 'JPEG', 'WebP'] : ['上游默认']
+  const formats = gpt ? ['PNG', 'JPEG', 'WebP', 'Base64'] : ['上游默认', 'Base64']
   if (selected?.supports_gif) formats.push('GIF')
   const format = formats.includes(state.format) ? state.format : formats[0]
   const count = gemini ? 1 : state.count

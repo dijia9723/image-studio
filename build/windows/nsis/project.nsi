@@ -82,6 +82,24 @@ ShowInstDetails show # This will always show the installation details.
 
 Function .onInit
    !insertmacro wails.checkArchitecture
+
+   ; 覆盖升级：仅在未用 /D 指定目录时，沿用上一次选择的安装目录。
+   !if "${WAILS_INSTALL_SCOPE}" == "user"
+       StrCpy $1 "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
+   !else
+       StrCpy $1 "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+   !endif
+   ${If} $INSTDIR == $1
+       SetRegView 64
+       !if "${WAILS_INSTALL_SCOPE}" == "user"
+           ReadRegStr $0 HKCU "${UNINST_KEY}" "InstallLocation"
+       !else
+           ReadRegStr $0 HKLM "${UNINST_KEY}" "InstallLocation"
+       !endif
+       ${If} $0 != ""
+           StrCpy $INSTDIR $0
+       ${EndIf}
+   ${EndIf}
 FunctionEnd
 
 Section
@@ -93,6 +111,19 @@ Section
     
     !insertmacro wails.files
 
+    ; 安装配置模板与项目说明。升级时更新模板，但不覆盖用户已有的 config.yaml。
+    SetOutPath "$INSTDIR\server\config"
+    File "/oname=config.example.yaml" "..\..\..\server\config\config.example.yaml"
+    SetOverwrite off
+    File "/oname=config.yaml" "..\..\..\server\config\config.example.yaml"
+    SetOverwrite on
+
+    SetOutPath "$INSTDIR"
+    File "/oname=README.md" "..\..\..\README.md"
+
+    ; 确保数据目录存在；升级安装不会清空旧图片与数据库。
+    CreateDirectory "$INSTDIR\server\data\images"
+
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
 
@@ -100,14 +131,33 @@ Section
     !insertmacro wails.associateCustomProtocols
     
     !insertmacro wails.writeUninstaller
+
+    ; 记录安装目录，供下次覆盖升级使用。
+    !if "${WAILS_INSTALL_SCOPE}" == "user"
+        WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
+    !else
+        WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
+    !endif
 SectionEnd
 
 Section "uninstall" 
     !insertmacro wails.setShellContext
 
+    ; 默认保留配置和图片数据；仅在用户明确确认时删除。静默卸载自动保留。
+    IfFileExists "$INSTDIR\server\data\*.*" 0 dataKept
+        MessageBox MB_YESNO|MB_ICONQUESTION "是否同时删除本地配置和图片数据？$\r$\n选择“否”将保留，重新安装后可以继续使用。" /SD IDNO IDYES deleteData
+        Goto dataKept
+    deleteData:
+        RMDir /r "$INSTDIR\server\data"
+        Delete "$INSTDIR\server\config\config.yaml"
+    dataKept:
+
     RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
 
-    RMDir /r $INSTDIR
+    ; 只删除程序文件，保留用户配置与数据目录。
+    Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    Delete "$INSTDIR\README.md"
+    Delete "$INSTDIR\server\config\config.example.yaml"
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
@@ -116,4 +166,9 @@ Section "uninstall"
     !insertmacro wails.unassociateCustomProtocols
 
     !insertmacro wails.deleteUninstaller
+
+    ; 仅当目录为空时移除；config.yaml 或 data 存在时会自动保留。
+    RMDir "$INSTDIR\server\config"
+    RMDir "$INSTDIR\server"
+    RMDir "$INSTDIR"
 SectionEnd

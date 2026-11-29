@@ -12,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import { useStudioStore, type StudioMode } from '@/store/useStudioStore'
 import { cachedCatalog, kindLabels, loadCatalog, sources, type Inspiration, type PromptKind, type SourceId } from './catalog'
-import { nativeTranslate, supportsNativeTranslation, translationPair } from './nativeTranslate'
+import { nativeTranslate, translationPair } from './nativeTranslate'
 
 const pageSize = 18
 const linkClass = 'inline-flex items-center gap-0.5 text-[#a79eff] hover:underline'
@@ -87,7 +87,6 @@ function PromptDetailContent({ item, onUse }: { item: Inspiration; onUse: (item:
   const request = useRef<AbortController | null>(null)
   const translatedTab = useRef<HTMLButtonElement>(null)
   const pair = translationPair(item.prompt, item.language)
-  const supported = supportsNativeTranslation()
   const translated = view === 'translated' && translation
   const visibleText = translated || item
   const withinLimit = visibleText.prompt.length <= 32000
@@ -168,12 +167,11 @@ function PromptDetailContent({ item, onUse }: { item: Inspiration; onUse: (item:
             </Tabs>
           ) : <>
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" size="sm" variant="outline" disabled={!supported || busy} onClick={() => void translate()}>
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void translate()}>
                 <Languages />{pair.targetLanguage === 'zh' ? '译成中文' : '译成英文'}
               </Button>
               {busy && <Button type="button" size="sm" variant="ghost" onClick={cancelTranslation}>取消翻译</Button>}
               {status && <span role="status" className="text-xs text-muted-foreground">{status}</span>}
-              {!supported && <span className="text-xs text-muted-foreground">当前环境不支持原生翻译</span>}
             </div>
             {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
             <PromptText {...item} />

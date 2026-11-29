@@ -1,6 +1,10 @@
 # Image Studio
 
+[![GitHub](https://img.shields.io/badge/GitHub-dijia9723/image--studio-181717?logo=github)](https://github.com/dijia9723/image-studio)
+
 基于生图大模型的图片编辑工作台。支持导入模型服务商与模型参数，在工作台完成生图、编辑、批量处理，并对生成的图片进行下载与导出。
+
+仓库地址：<https://github.com/dijia9723/image-studio>
 
 应用基于 Wails v3 构建，可同时以**桌面应用**和**HTTP 服务端**两种形态运行：桌面模式通过 Wails 提供原生窗口与保存对话框，服务端模式只启动 Gin HTTP 服务，前端构建产物会被嵌入二进制。
 
@@ -64,7 +68,7 @@ image-studio/
 
 - Go 1.26+
 - Node.js 22+ 与 pnpm
-- [Task](https://taskfile.dev/)
+- [Task](https://taskfile.dev/)（可选；也可直接用 `wails3 task` 调用同一套任务）
 - Wails v3 CLI（构建桌面应用时需要）
 - 各平台 WebView 依赖（Windows 为 WebView2）
 
@@ -87,24 +91,44 @@ IMAGE_STUDIO_GEMINI_API_KEY=xxx
 
 ```bash
 # 桌面应用（开发模式，带热重载）
-task dev
+wails3 task dev
 
 # 仅启动 HTTP 服务端
-task run:server
+wails3 task run:server
 
 # 仅开发前端（默认 http://127.0.0.1:9245，/api 代理到 19723）
-task dev:frontend
+wails3 task dev:frontend
 ```
 
 ## 构建与打包
 
 ```bash
-task build          # 构建当前平台桌面应用
-task package        # 打包安装包
-task build:server   # 构建无 GUI 的服务端二进制（bin/image-studio-server）
-task build:docker   # 构建服务端 Docker 镜像
-task run:docker     # 构建并运行镜像（默认映射 8080 端口）
+wails3 task build          # 构建当前平台桌面应用
+wails3 task package        # 生成 Windows 安装包（NSIS，默认按用户安装）
+wails3 task build:server   # 构建无 GUI 的服务端二进制（bin/image-studio-server）
+wails3 task build:docker   # 构建服务端 Docker 镜像
+wails3 task run:docker     # 构建并运行镜像（默认映射 8080 端口）
 ```
+
+### Windows 安装包
+
+`wails3 task package` 会生成 `bin/image-studio-amd64-installer.exe`。运行后可按向导选择安装目录，默认安装到 `%LOCALAPPDATA%\Programs\Image Studio`，无需管理员权限。
+
+首次打包会自动下载便携版 NSIS 到 `.tools/nsis`（无需管理员权限），后续打包直接复用；无需单独安装 go-task 或 NSIS。
+
+- **首次安装**：写入程序文件，并从 `server/config/config.example.yaml` 生成 `server/config/config.yaml`，同时创建 `server/data/images` 目录。
+- **覆盖升级**：沿用上一次的安装目录（记录在卸载注册表中），更新程序文件、配置模板和 README，但**不会覆盖已有的 `config.yaml`，也不会清空 `server/data`**；数据库结构由应用启动时自动迁移。
+- **卸载**：只删除程序文件，询问是否同时删除本地配置和图片数据，默认保留。
+
+安装版读写安装目录下的 `server/data`，与仓库开发环境的 `server/data` 相互独立；应用启动时优先按可执行文件所在目录定位配置和数据。
+
+如需全机安装：
+
+```bash
+wails3 task package INSTALL_SCOPE=machine
+```
+
+全机安装需要管理员权限，且应用数据保存在安装目录，请确保普通用户对该目录有写入权限。
 
 ## 配置说明
 

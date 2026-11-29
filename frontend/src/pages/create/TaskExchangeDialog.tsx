@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import * as ContextMenu from '@radix-ui/react-context-menu'
-import { CodeXml, Copy, Download, Trash2 } from 'lucide-react'
+import { CodeXml, Copy, Download, RotateCcw, Settings2, Trash2, WandSparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { endpoints, type TaskExchange, type TaskRecord } from '@/api'
 import { Button } from '@/components/ui/button'
@@ -130,23 +130,42 @@ export async function copyRequestCurl(exchange: TaskExchange) {
   toast.success('已复制 cURL')
 }
 
-export function RecentTaskMenu({ children, onInspect, onCopy, onDelete, task }: {
+export function RecentTaskMenu({ children, onInspect, onCopy, onCopyPrompt, onReuse, onUseAsInput, onRetry, onDelete, task }: {
   children: ReactElement
   onInspect: () => void
   onCopy: () => void
+  onCopyPrompt: () => void
+  onReuse: () => void
+  onUseAsInput: () => void
+  onRetry: () => void
   onDelete: () => void
   task: TaskRecord
 }) {
   const itemClass = 'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-xs outline-none data-highlighted:bg-accent data-disabled:pointer-events-none data-disabled:opacity-45'
+  const imported = isImportTask(task)
+  const retryable = !imported && (task.status === 'failed' || task.status === 'canceled')
   return (
     <ContextMenu.Root modal={false}>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content collisionPadding={8} className="z-50 min-w-40 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-xl">
+          <ContextMenu.Item className={itemClass} disabled={imported} onSelect={onReuse}>
+            <Settings2 size={14} aria-hidden="true" />复用生成设置
+          </ContextMenu.Item>
+          <ContextMenu.Item className={itemClass} disabled={!task.image_id} onSelect={onUseAsInput}>
+            <WandSparkles size={14} aria-hidden="true" />用作编辑原图
+          </ContextMenu.Item>
+          <ContextMenu.Item className={itemClass} disabled={!task.prompt} onSelect={onCopyPrompt}>
+            <Copy size={14} aria-hidden="true" />复制提示词
+          </ContextMenu.Item>
+          {retryable && <ContextMenu.Item className={itemClass} onSelect={onRetry}>
+            <RotateCcw size={14} aria-hidden="true" />重试任务
+          </ContextMenu.Item>}
+          <ContextMenu.Separator className="my-1 h-px bg-border" />
           <ContextMenu.Item className={itemClass} onSelect={onInspect}>
             <CodeXml size={14} aria-hidden="true" />查看请求与返回
           </ContextMenu.Item>
-          <ContextMenu.Item className={itemClass} disabled={isImportTask(task)} onSelect={onCopy}>
+          <ContextMenu.Item className={itemClass} disabled={imported} onSelect={onCopy}>
             <Copy size={14} aria-hidden="true" />复制 cURL
           </ContextMenu.Item>
           <ContextMenu.Separator className="my-1 h-px bg-border" />

@@ -10,7 +10,7 @@ info:
   productIdentifier: "com.muse.imagestudio" # The unique product identifier
   description: "基于生图大模型的图片编辑工作台" # The application description
   copyright: "(c) 2026, Image Studio" # Copyright text
-  comments: "Image Studio" # Comments
+  comments: "基于生图大模型的图片编辑工作台。https://github.com/dijia9723/image-studio" # Comments
   version: "0.1.0" # The application version
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
   #                               # Should match the name of your .icon file without the extension

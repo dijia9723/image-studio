@@ -303,6 +303,12 @@ export const endpoints = {
   orders: {
     list: () => requestApi.get<OrderRecord[]>('/api/orders'),
   },
+  translate: (text: string, from: string, to: string, signal?: AbortSignal) =>
+    request<{ text: string }>('/api/translate', {
+      method: 'POST',
+      body: JSON.stringify({ text, from, to }),
+      signal,
+    }),
   projects: {
     list: () => requestApi.get<ProjectRecord[]>('/api/projects'),
     create: (body: { name: string; description?: string }) =>

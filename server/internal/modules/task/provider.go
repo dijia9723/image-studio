@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -132,7 +133,7 @@ func (r *Runner) generate(ctx context.Context, taskID int64, mdl model.Model, pr
 		case item.B64JSON != "":
 			data, err = base64.StdEncoding.DecodeString(item.B64JSON)
 		case item.URL != "":
-			data, err = r.download(ctx, item.URL)
+			data, err = r.download(ctx, resolveURL(endpoint, item.URL), mdl.APIKey, endpoint.Host)
 		default:
 			err = errors.New("图片结果缺少 Base64 数据或下载地址")
 		}
@@ -353,10 +354,23 @@ func (r *Runner) post(ctx context.Context, taskID int64, endpoint, authHeader, a
 	return responseBody, err
 }
 
-func (r *Runner) download(ctx context.Context, rawURL string) ([]byte, error) {
+// resolveURL 把上游返回的相对地址（如 /v1/media/x.webp）补齐为完整地址。
+func resolveURL(base *url.URL, raw string) string {
+	reference, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return raw
+	}
+	return base.ResolveReference(reference).String()
+}
+
+func (r *Runner) download(ctx context.Context, rawURL, apiKey, apiHost string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil || (request.URL.Scheme != "https" && request.URL.Scheme != "http") || request.URL.User != nil {
 		return nil, errors.New("上游返回了无效的图片下载地址")
+	}
+	// 相对地址来自服务商自身域名，按需携带凭证；外部 CDN 则不带。
+	if apiKey != "" && request.URL.Host == apiHost {
+		request.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	response, err := r.client.Do(request)
 	if err != nil {

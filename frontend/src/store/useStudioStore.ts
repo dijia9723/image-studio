@@ -254,7 +254,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const gpt = model.provider === 'gpt-image'
       const advanced = gpt && /^gpt-image-2\.[56]-/.test(model.remote_model)
       const gif = state.format === 'GIF' && model.supports_gif
-      const format = gif ? 'gif' : gpt ? (state.format === 'GIF' ? 'png' : state.format.toLowerCase()) : undefined
+      const format = gif ? 'gif' : state.format === 'Base64' ? 'base64' : gpt ? (state.format === 'GIF' ? 'png' : state.format.toLowerCase()) : undefined
       const params = JSON.stringify({
         count: model.provider === 'gemini' ? 1 : state.count,
         size: state.size,

@@ -25,9 +25,10 @@ export function taskDraft(task: TaskRecord, model: ModelConfig | undefined) {
     ...(advanced ? [['xhigh', 'xhigh'], ['max', 'max']] as const : []),
   ])
   const rawFormat = value('format')
-  const format = rawFormat === 'gif' && model?.supports_gif ? 'GIF'
-    : gpt && (rawFormat === 'jpeg' || rawFormat === 'jpg') ? 'JPEG'
-      : gpt && rawFormat === 'webp' ? 'WebP' : 'PNG'
+  const format = rawFormat === 'base64' ? 'Base64'
+    : rawFormat === 'gif' && model?.supports_gif ? 'GIF'
+      : gpt && (rawFormat === 'jpeg' || rawFormat === 'jpg') ? 'JPEG'
+        : gpt && rawFormat === 'webp' ? 'WebP' : 'PNG'
   const rawSize = value('size').replace('x', '×')
   const rawBackground = value('background')
   const transparent = ['transparent', '透明'].includes(rawBackground)

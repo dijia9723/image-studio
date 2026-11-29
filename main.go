@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	serverapp "image-studio/server/app"
 	"image-studio/server/shared/savedialog"
@@ -44,7 +46,7 @@ func main() {
 			Handler: application.AssetFileServerFS(assets),
 		},
 		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: true,
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 		OnShutdown: func() {
 			stop()
@@ -83,7 +85,33 @@ func main() {
 		}
 	}()
 
-	wailsApp.Window.NewWithOptions(desktopWindowOptions())
+	mainWindow := wailsApp.Window.NewWithOptions(desktopWindowOptions())
+
+	// 关闭窗口时隐藏到系统托盘，只有从托盘菜单退出才真正结束进程。
+	var quitting atomic.Bool
+	mainWindow.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+		if quitting.Load() {
+			return
+		}
+		event.Cancel()
+		mainWindow.Hide()
+	})
+
+	trayMenu := application.NewMenu()
+	trayMenu.Add("显示主窗口").OnClick(func(*application.Context) {
+		mainWindow.Show().Focus()
+	})
+	trayMenu.AddSeparator()
+	trayMenu.Add("退出 Image Studio").OnClick(func(*application.Context) {
+		quitting.Store(true)
+		wailsApp.Quit()
+	})
+
+	tray := wailsApp.SystemTray.New()
+	tray.SetIcon(appIcon)
+	tray.SetTooltip("Image Studio")
+	tray.AttachWindow(mainWindow)
+	tray.SetMenu(trayMenu)
 
 	if err := wailsApp.Run(); err != nil {
 		log.Fatal(err)
@@ -121,20 +149,18 @@ func desktopWindowOptions() application.WebviewWindowOptions {
 }
 
 func useAppDirectory() {
-	if _, err := os.Stat(filepath.Join("server", "config")); err == nil {
-		return
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		return
-	}
-	dir := filepath.Dir(executable)
-	for _, candidate := range []string{dir, filepath.Dir(dir)} {
-		if info, err := os.Stat(filepath.Join(candidate, "server", "config")); err == nil && info.IsDir() {
-			if err := os.Chdir(candidate); err != nil {
-				log.Printf("无法定位工作台配置目录: %v", err)
+	// 优先使用可执行文件所在目录（或上一级）的配置。这样安装版始终读写自己的
+	// server/data，不会因为从开发目录启动而误用开发环境的数据。
+	if executable, err := os.Executable(); err == nil {
+		dir := filepath.Dir(executable)
+		for _, candidate := range []string{dir, filepath.Dir(dir)} {
+			if info, err := os.Stat(filepath.Join(candidate, "server", "config")); err == nil && info.IsDir() {
+				if err := os.Chdir(candidate); err != nil {
+					log.Printf("无法定位工作台配置目录: %v", err)
+				}
+				return
 			}
-			return
 		}
 	}
+	// 开发模式：可执行文件附近没有配置时，沿用当前工作目录。
 }

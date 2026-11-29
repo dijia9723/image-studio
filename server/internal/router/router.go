@@ -13,6 +13,7 @@ import (
 	"image-studio/server/internal/modules/order"
 	"image-studio/server/internal/modules/project"
 	"image-studio/server/internal/modules/task"
+	"image-studio/server/internal/modules/translate"
 	"image-studio/server/internal/router/middleware"
 	"image-studio/server/internal/shared/errcode"
 	"image-studio/server/internal/shared/response"
@@ -51,6 +52,7 @@ func New(deps Deps) *gin.Engine {
 	image.New(deps.DB, deps.Config.Storage.Images).Register(api)
 	order.New(deps.DB).Register(api)
 	project.New(deps.DB).Register(api)
+	translate.New().Register(api)
 
 	engine.NoRoute(func(c *gin.Context) {
 		response.Fail(c, errcode.NotFound)

@@ -260,6 +260,55 @@ export default function CreatePage() {
     }
   }
 
+  function reuseDraft(task: TaskRecord) {
+    if (isImportTask(task)) return
+    editRequest.current?.abort()
+    setMode('create')
+    const available = models.filter((model) => model.visible !== false && model.available)
+    const original = available.find((model) => model.id === task.model_id)
+    const model = original ?? available.find((item) => item.id === useStudioStore.getState().modelId) ?? available[0]
+    update(taskDraft(task, model))
+    requestAnimationFrame(focusPrompt)
+    if (original) toast.success('生成设置已载入', { description: '已应用该任务的模型与参数' })
+    else if (model) toast.info('原模型不可用', { description: `已改用 ${model.name}` })
+    else toast.info('生成设置已载入', { description: '请选择可用的模型' })
+  }
+
+  async function useTaskAsInput(task: TaskRecord) {
+    if (!task.image_id) return
+    try {
+      const file = await imageFileFromResult(task.image_id)
+      const model = useStudioStore.getState().stageEditInput(file, task.model_id)
+      toast.success('已载入编辑原图', { description: model ? undefined : '请在模型管理启用支持图片编辑的模型' })
+    } catch (error) {
+      toast.error('读取图片失败', { description: error instanceof Error ? error.message : '请刷新后重试' })
+    }
+  }
+
+  async function copyTaskPrompt(task: TaskRecord) {
+    if (!task.prompt) return
+    try {
+      await navigator.clipboard.writeText(task.prompt)
+      toast.success('已复制提示词')
+    } catch {
+      toast.error('复制提示词失败')
+    }
+  }
+
+  async function retryTask(task: TaskRecord) {
+    try {
+      const created = await endpoints.tasks.retry(task.id)
+      const latest = useStudioStore.getState()
+      if (latest.projectId === projectId) {
+        update({ tasks: [created, ...latest.tasks.filter((item) => item.id !== created.id)], selectedTask: created.id })
+      }
+      toast.success('任务已重试', { description: '已重新加入生成队列' })
+      await refresh()
+    } catch (error) {
+      toast.error('任务操作失败', { description: error instanceof Error ? error.message : '请稍后重试' })
+    }
+  }
+
   function actOnImage(action: ImageAction, image: CanvasImage) {
     const group = visibleSelection.includes(image.id) ? selectedImages : [image]
     if (!visibleSelection.includes(image.id)) selectResult(image.id, false)
@@ -268,20 +317,7 @@ export default function CreatePage() {
       case 'export': setExportIds(group.map(({ id }) => id)); break
       case 'delete': setPendingDelete(image); break
       case 'edit': void editImages(group); break
-      case 'reuse': {
-        if (isImportTask(image.task)) break
-        editRequest.current?.abort()
-        setMode('create')
-        const available = models.filter((model) => model.visible !== false && model.available)
-        const original = available.find((model) => model.id === image.task.model_id)
-        const model = original ?? available.find((item) => item.id === useStudioStore.getState().modelId) ?? available[0]
-        update(taskDraft(image.task, model))
-        requestAnimationFrame(focusPrompt)
-        if (original) toast.success('生成设置已载入', { description: '已应用该结果的模型与参数' })
-        else if (model) toast.info('原模型不可用', { description: `已改用 ${model.name}` })
-        else toast.info('生成设置已载入', { description: '请选择可用的模型' })
-        break
-      }
+      case 'reuse': reuseDraft(image.task); break
     }
   }
 
@@ -606,6 +642,10 @@ export default function CreatePage() {
                 <RecentTaskMenu key={task.id} task={task}
                   onInspect={() => setInspection({ task, tab: 'request' })}
                   onCopy={() => void copyRecentTaskCurl(task)}
+                  onCopyPrompt={() => void copyTaskPrompt(task)}
+                  onReuse={() => reuseDraft(task)}
+                  onUseAsInput={() => void useTaskAsInput(task)}
+                  onRetry={() => void retryTask(task)}
                   onDelete={() => setPendingTaskDelete(task)}>
                 <div role="button" tabIndex={0} aria-pressed={!showInput && scope === 'task' && current?.id === task.id}
                   onClick={() => openRecentTask(task)}

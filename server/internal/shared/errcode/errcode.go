@@ -11,6 +11,7 @@ const (
 	NotFound            Code = 10002
 	InsufficientCredits Code = 20001
 	RedeemCodeInvalid   Code = 20002
+	TranslateFailed     Code = 30001
 	Internal            Code = 50000
 )
 
@@ -20,6 +21,7 @@ var messages = map[Code]string{
 	NotFound:            "资源不存在",
 	InsufficientCredits: "积分不足，请先购买",
 	RedeemCodeInvalid:   "兑换码无效或已被使用",
+	TranslateFailed:     "在线翻译暂时不可用，请稍后重试",
 	Internal:            "服务器内部错误",
 }
 
@@ -40,6 +42,8 @@ func (c Code) HTTPStatus() int {
 		return http.StatusNotFound
 	case InsufficientCredits, RedeemCodeInvalid:
 		return http.StatusBadRequest
+	case TranslateFailed:
+		return http.StatusBadGateway
 	default:
 		return http.StatusInternalServerError
 	}

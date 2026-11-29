@@ -84,6 +84,8 @@ func parseParams(raw string, mdl model.Model, input model.TaskInput) (genParams,
 			return p, invalid("输出压缩范围为 0–100")
 		}
 		p.FrameCount, p.FrameDuration = 0, 0
+	case "base64":
+		p.Compression, p.FrameCount, p.FrameDuration = nil, 0, 0
 	default:
 		return p, invalid("不支持该输出格式")
 	}

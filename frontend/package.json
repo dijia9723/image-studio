@@ -2,6 +2,12 @@
   "name": "image-studio-frontend",
   "private": true,
   "version": "0.1.0",
+  "description": "基于生图大模型的图片编辑工作台",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dijia9723/image-studio.git"
+  },
+  "homepage": "https://github.com/dijia9723/image-studio",
   "type": "module",
   "scripts": {
     "dev": "vite",

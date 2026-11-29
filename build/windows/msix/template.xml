@@ -10,24 +10,24 @@
     <Installer
         Path="image-studio.exe"
         Arguments=""
-        InstallLocation="C:\Program Files\My Company\My Product">
+        InstallLocation="C:\Program Files\Image Studio\Image Studio">
     </Installer>
     <PackageInformation
-        PackageName="My Product"
-        PackageDisplayName="My Product"
-        PublisherName="CN=My Company"
-        PublisherDisplayName="My Company"
+        PackageName="Image Studio"
+        PackageDisplayName="Image Studio"
+        PublisherName="CN=Image Studio"
+        PublisherDisplayName="Image Studio"
         Version="0.1.0.0"
-        PackageDescription="A image-studio application">
+        PackageDescription="基于生图大模型的图片编辑工作台">
         <Capabilities>
             <Capability Name="runFullTrust" />
             
         </Capabilities>
         <Applications>
             <Application
-                Id="com.example.imagestudio"
-                Description="A image-studio application"
-                DisplayName="My Product"
+                Id="com.muse.imagestudio"
+                Description="基于生图大模型的图片编辑工作台"
+                DisplayName="Image Studio"
                 ExecutableName="image-studio.exe"
                 EntryPoint="Windows.FullTrustApplication">
                 
@@ -41,9 +41,9 @@
         </Dependencies>
         <Properties>
             <Framework>false</Framework>
-            <DisplayName>My Product</DisplayName>
-            <PublisherDisplayName>My Company</PublisherDisplayName>
-            <Description>A image-studio application</Description>
+            <DisplayName>Image Studio</DisplayName>
+            <PublisherDisplayName>Image Studio</PublisherDisplayName>
+            <Description>基于生图大模型的图片编辑工作台</Description>
             <Logo>Assets\AppIcon.png</Logo>
         </Properties>
     </PackageInformation>

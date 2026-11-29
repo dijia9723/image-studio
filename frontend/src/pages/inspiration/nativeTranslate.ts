@@ -1,3 +1,5 @@
+import { endpoints } from '@/api'
+
 type LanguagePair = { sourceLanguage: string; targetLanguage: 'zh' | 'en' }
 type PromptText = { prompt: string; negativePrompt?: string }
 
@@ -13,10 +15,6 @@ function getTranslator() {
   return (globalThis as typeof globalThis & { Translator?: TranslatorAPI }).Translator
 }
 
-export function supportsNativeTranslation() {
-  return typeof getTranslator()?.create === 'function'
-}
-
 export function translationPair(prompt: string, language?: string): LanguagePair {
   const known = language?.match(/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i)?.[0]
   const source = known ?? (
@@ -27,6 +25,26 @@ export function translationPair(prompt: string, language?: string): LanguagePair
   return { sourceLanguage: source, targetLanguage: /^zh(?:-|$)/i.test(source) ? 'en' : 'zh' }
 }
 
+async function onlineTranslate(
+  text: PromptText,
+  pair: LanguagePair,
+  signal: AbortSignal,
+  onDownload: (progress: number | null) => void,
+): Promise<PromptText> {
+  onDownload(1)
+  const [prompt, negativePrompt] = await Promise.all([
+    endpoints.translate(text.prompt, pair.sourceLanguage, pair.targetLanguage, signal),
+    text.negativePrompt
+      ? endpoints.translate(text.negativePrompt, pair.sourceLanguage, pair.targetLanguage, signal)
+      : Promise.resolve(null),
+  ])
+  signal.throwIfAborted()
+  const translated = prompt.text.trim()
+  const negative = negativePrompt?.text.trim()
+  if (!translated || (text.negativePrompt && !negative)) throw new Error('翻译结果为空，请重试')
+  return { prompt: translated, negativePrompt: negative }
+}
+
 export async function nativeTranslate(
   text: PromptText,
   pair: LanguagePair,
@@ -34,23 +52,30 @@ export async function nativeTranslate(
   onDownload: (progress: number | null) => void,
 ): Promise<PromptText> {
   const translator = getTranslator()
-  if (!translator) throw new Error('当前浏览器或桌面运行环境不支持原生翻译')
+  // WebView2 不提供系统本地翻译模型，退回服务端在线翻译。
+  if (!translator) return onlineTranslate(text, pair, signal, onDownload)
 
   const availability = await translator.availability(pair)
   signal.throwIfAborted()
-  if (availability === 'unavailable') throw new Error('当前设备无法使用此语言组合的原生翻译')
+  if (availability === 'unavailable') return onlineTranslate(text, pair, signal, onDownload)
   if (availability !== 'available') onDownload(null)
 
-  const session = await translator.create({
-    ...pair,
-    signal,
-    monitor(target) {
-      target.addEventListener('downloadprogress', (event) => {
-        const { loaded, total } = event as ProgressEvent
-        if (!signal.aborted && total > 0 && Number.isFinite(loaded)) onDownload(Math.min(1, loaded / total))
-      }, { signal })
-    },
-  })
+  let session
+  try {
+    session = await translator.create({
+      ...pair,
+      signal,
+      monitor(target) {
+        target.addEventListener('downloadprogress', (event) => {
+          const { loaded, total } = event as ProgressEvent
+          if (!signal.aborted && total > 0 && Number.isFinite(loaded)) onDownload(Math.min(1, loaded / total))
+        }, { signal })
+      },
+    })
+  } catch (error) {
+    if (signal.aborted) throw error
+    return onlineTranslate(text, pair, signal, onDownload)
+  }
 
   try {
     signal.throwIfAborted()
