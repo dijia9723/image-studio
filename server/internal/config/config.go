@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	productionPort  = 19723
-	developmentPort = 19724
+	productionPort            = 19723
+	developmentPort           = 19724
+	DefaultMaxConcurrentTasks = 5
 )
 
 // Config 是应用的全部配置，来源为 YAML 文件。
@@ -54,8 +55,9 @@ type GenerationConfig struct {
 	GeminiBaseURL string `yaml:"gemini_base_url"`
 	GeminiAPIKey  string `yaml:"gemini_api_key"`
 	// UpstreamTimeout 是单次上游生成请求的最长等待时间。
-	UpstreamTimeout time.Duration `yaml:"upstream_timeout"`
-	development     bool
+	UpstreamTimeout    time.Duration `yaml:"upstream_timeout"`
+	MaxConcurrentTasks int           `yaml:"max_concurrent_tasks"`
+	development        bool
 }
 
 func (c GenerationConfig) OpenAIKey() string {
@@ -100,7 +102,9 @@ func Default() Config {
 			Database: "server/data/image-studio.db",
 			Images:   "server/data/images",
 		},
-		Generation: GenerationConfig{CostPerImage: 10, UpstreamTimeout: 30 * time.Minute},
+		Generation: GenerationConfig{
+			CostPerImage: 10, UpstreamTimeout: 30 * time.Minute, MaxConcurrentTasks: DefaultMaxConcurrentTasks,
+		},
 	}
 }
 

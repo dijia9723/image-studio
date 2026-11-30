@@ -13,63 +13,93 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	_ "golang.org/x/image/webp"
 	"gorm.io/gorm"
 
+	"image-studio/server/internal/config"
 	"image-studio/server/internal/model"
 	"image-studio/server/internal/modules/codex"
 	modelmodule "image-studio/server/internal/modules/model"
 )
 
 type Runner struct {
-	db      *gorm.DB
-	dir     string
-	models  *modelmodule.Service
-	logger  *slog.Logger
-	client  *http.Client
-	timeout time.Duration
-	codex   *codex.Client
+	db            *gorm.DB
+	dir           string
+	models        *modelmodule.Service
+	logger        *slog.Logger
+	client        *http.Client
+	timeout       time.Duration
+	codex         *codex.Client
+	maxConcurrent int
 }
 
-func NewRunner(db *gorm.DB, dir string, models *modelmodule.Service, logger *slog.Logger, timeout time.Duration) *Runner {
+func NewRunner(db *gorm.DB, dir string, models *modelmodule.Service, logger *slog.Logger, generation config.GenerationConfig) *Runner {
+	timeout := generation.UpstreamTimeout
 	if timeout <= 0 {
 		timeout = 30 * time.Minute
 	}
-	return &Runner{db: db, dir: dir, models: models, logger: logger, client: upstreamClient(timeout), timeout: timeout, codex: codex.New(timeout)}
+	maxConcurrent := generation.MaxConcurrentTasks
+	if maxConcurrent <= 0 {
+		maxConcurrent = config.DefaultMaxConcurrentTasks
+	}
+	return &Runner{
+		db: db, dir: dir, models: models, logger: logger, client: upstreamClient(timeout), timeout: timeout,
+		codex: codex.New(timeout, maxConcurrent), maxConcurrent: maxConcurrent,
+	}
 }
 
 func (r *Runner) Run(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	for {
-		if err := r.processNext(ctx); err != nil && ctx.Err() == nil {
-			r.logger.Error("任务执行异常", "error", err)
+	completed := make(chan struct{}, r.maxConcurrent)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	active := 0
+	for ctx.Err() == nil {
+		for active < r.maxConcurrent && ctx.Err() == nil {
+			item, err := r.claimNext(ctx)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				break
+			}
+			if err != nil {
+				if ctx.Err() == nil {
+					r.logger.Error("领取任务失败", "error", err)
+				}
+				break
+			}
+			active++
+			workers.Go(func() {
+				if err := r.process(ctx, item); err != nil {
+					r.logger.Error("任务执行异常", "task_id", item.ID, "error", err)
+				}
+				completed <- struct{}{}
+			})
 		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-completed:
+			active--
 		case <-ticker.C:
 		}
 	}
 }
 
-func (r *Runner) processNext(ctx context.Context) error {
+func (r *Runner) claimNext(ctx context.Context) (model.Task, error) {
 	var item model.Task
-	db := r.db.WithContext(ctx)
-	err := db.Transaction(func(tx *gorm.DB) error {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("status = ?", model.TaskQueued).Order("id").First(&item).Error; err != nil {
 			return err
 		}
 		return tx.Model(&item).Updates(map[string]any{"status": model.TaskRunning, "progress": 10, "updated_at": time.Now().Format(time.RFC3339Nano)}).Error
 	})
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
+	return item, err
+}
+
+func (r *Runner) process(ctx context.Context, item model.Task) error {
 	if err := r.execute(ctx, item); err != nil {
 		message := []rune(err.Error())
 		if len(message) > 500 {

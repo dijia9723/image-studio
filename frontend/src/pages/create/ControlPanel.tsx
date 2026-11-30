@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import Icon from '@/components/Icon'
 import type { ModelConfig } from '@/api'
@@ -96,6 +96,7 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
   const gpt = selected?.provider === 'gpt-image'
   const gemini = selected?.provider === 'gemini'
   const codex = selected?.provider === 'codex'
+  const dashscope = selected?.provider === 'dashscope'
   const advanced = gpt && /^gpt-image-2\.[56]-/.test(selected.remote_model)
   const gif = Boolean(selected?.supports_gif && state.format === 'GIF')
   const formats = gpt ? ['PNG', 'JPEG', 'WebP', 'Base64'] : codex ? ['PNG', 'Base64'] : ['上游默认', 'Base64']
@@ -112,6 +113,10 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
   const ratio = ratioFromSize(state.size)
   const resolution = resolutionFromSize(state.size)
   const presetSize = sizeFor(ratio, resolution) === state.size
+  const resolutions = dashscope ? RESOLUTIONS.filter((item) => item !== '4K') : [...RESOLUTIONS]
+  useEffect(() => {
+    if (dashscope && resolution === '4K') set({ size: sizeFor(ratio, '2K') })
+  }, [dashscope, ratio, resolution, set])
   const qualities = ['自动', '低', '中', '高', ...(advanced ? ['xhigh', 'max'] : [])]
 
   return (
@@ -206,7 +211,7 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
 
             {sizeApplicable && !codex && <div className="space-y-2">
               <Label className={labelClass}>清晰度</Label>
-              <Segmented options={[...RESOLUTIONS]} value={presetSize ? resolution : ''} onChange={(value) => set({ size: sizeFor(ratio, value) })} className="grid-cols-3" />
+              <Segmented options={resolutions} value={presetSize ? resolution : ''} onChange={(value) => set({ size: sizeFor(ratio, value) })} className={resolutions.length > 2 ? 'grid-cols-3' : 'grid-cols-2'} />
             </div>}
             {codex && <p className="text-[11px] text-muted-foreground">画面比例作为提示，由 Codex 决定最终尺寸。</p>}
 

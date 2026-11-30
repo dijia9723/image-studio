@@ -40,7 +40,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return payload.data
 }
 
-export type ProviderProtocol = 'openai' | 'gpt-image' | 'gemini' | 'codex'
+export type ProviderProtocol = 'openai' | 'gpt-image' | 'gemini' | 'dashscope' | 'codex'
 
 export type ProviderConfig = {
   id: number

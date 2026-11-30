@@ -26,6 +26,7 @@ generation:
   gemini_base_url: https://generativelanguage.googleapis.com/v1beta
   gemini_api_key: "" # 留空时若配置了 gemini_base_url 则复用 openai_api_key；也可通过 IMAGE_STUDIO_GEMINI_API_KEY 注入
   upstream_timeout: 30m # 单次上游生成请求的最长等待时间
+  max_concurrent_tasks: 5 # 工作台同时执行的任务数，超出后排队
 
 credits:
   redeem_codes: {} # 由运营配置的一次性兑换码及其面额

@@ -20,6 +20,7 @@ const (
 	Compatible = "openai"
 	GPTImage   = "gpt-image"
 	Gemini     = "gemini"
+	DashScope  = "dashscope"
 	Codex      = "codex"
 )
 
@@ -152,6 +153,9 @@ func (s *Service) describeModel(item model.Model) model.Model {
 	item.Builtin = provider.Builtin
 	item.Available = provider.Available && item.RemoteModel != ""
 	if item.Provider == Gemini {
+		item.SupportsEdit, item.SupportsGIF = true, false
+	}
+	if item.Provider == DashScope {
 		item.SupportsEdit, item.SupportsGIF = true, false
 	}
 	if item.Provider == Codex {

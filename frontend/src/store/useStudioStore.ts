@@ -269,7 +269,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         frame_duration_ms: gif ? state.frameDuration : undefined,
       })
       const editing = state.mode === 'edit'
-      const includeMask = editing && !gif && model.provider !== 'gemini' && !codex
+      const includeMask = editing && !gif && model.provider !== 'gemini' && model.provider !== 'dashscope' && !codex
       const body = { model_id: model.id, prompt: state.prompt.trim(), params, project_id: state.projectId }
       const batch = editing && state.batchInputs.length > 1
       const tasks = batch

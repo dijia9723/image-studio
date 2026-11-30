@@ -67,6 +67,19 @@ func validateParams(p genParams, mdl model.Model, input model.TaskInput) (genPar
 			return p, invalid("Codex 生图的背景请使用 auto、opaque 或 transparent")
 		}
 	}
+	if mdl.Provider == modelmodule.DashScope {
+		if len(input.Mask) != 0 {
+			return p, invalid("DashScope 原生接口不支持蒙版，请用提示词描述修改区域")
+		}
+		if p.Size != "" && p.Size != "auto" {
+			parts := imageSize.FindStringSubmatch(p.Size)
+			width, _ := strconv.Atoi(parts[1])
+			height, _ := strconv.Atoi(parts[2])
+			if area := width * height; area < 262144 || area > 6553600 {
+				return p, invalid(fmt.Sprintf("DashScope 图片面积需在 262144–6553600 像素之间（约 512×512 至 2560×2560），当前 %dx%d 为 %d 像素", width, height, area))
+			}
+		}
+	}
 	switch p.Format {
 	case "gif":
 		if !mdl.SupportsGIF {

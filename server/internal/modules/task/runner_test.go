@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"image-studio/server/internal/config"
 	"image-studio/server/internal/model"
@@ -44,7 +45,153 @@ func setup(t *testing.T, generation config.GenerationConfig) (*Service, *Runner,
 		t.Fatal(err)
 	}
 	models := modelmodule.NewService(db, generation)
-	return NewService(db, models), NewRunner(db, dir, models, slog.Default(), 0), credit.NewService(db)
+	return NewService(db, models), NewRunner(db, dir, models, slog.Default(), generation), credit.NewService(db)
+}
+
+func runNextTask(t *testing.T, ctx context.Context, runner *Runner) {
+	t.Helper()
+	item, err := runner.claimNext(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.process(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunnerConcurrentQueue(t *testing.T) {
+	const taskCount = 8
+	const concurrency = 5
+	started := make(chan int, taskCount)
+	release := make([]chan struct{}, taskCount)
+	for i := range release {
+		release[i] = make(chan struct{})
+	}
+	output := testAnimation(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct{ Prompt string }
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		index, err := strconv.Atoi(payload.Prompt)
+		if err != nil || index < 0 || index >= taskCount {
+			t.Errorf("unexpected prompt %q", payload.Prompt)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		select {
+		case started <- index:
+		case <-r.Context().Done():
+			return
+		}
+		select {
+		case <-release[index]:
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string][]byte{{"b64_json": output}}})
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	service, runner, _ := setup(t, config.GenerationConfig{})
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	mdl, err := service.models.Save(ctx, 0, modelmodule.Input{
+		Name: "Queue test", RemoteModel: "queue-model", Provider: modelmodule.GPTImage,
+		BaseURL: upstream.URL + "/v1/images/generations", SupportsGIF: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids [taskCount]int64
+	for i := range ids {
+		item, err := service.Create(ctx, 0, mdl.ID, strconv.Itoa(i), `{"format":"gif"}`, model.TaskInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = item.ID
+	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		runner.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-stopped
+	}()
+
+	next := func() int {
+		t.Helper()
+		select {
+		case index := <-started:
+			return index
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for the next upstream request")
+			return -1
+		}
+	}
+	seen := make(map[int]bool)
+	for range concurrency {
+		index := next()
+		if index >= concurrency || seen[index] {
+			t.Fatalf("first five requests included unexpected task %d", index)
+		}
+		seen[index] = true
+	}
+	for i, id := range ids {
+		want := model.TaskQueued
+		if i < concurrency {
+			want = model.TaskRunning
+		}
+		item, err := service.Get(ctx, id)
+		if err != nil || item.Status != want {
+			t.Fatalf("task %d: status=%q, want %q, error=%v", i, item.Status, want, err)
+		}
+	}
+
+	close(release[0])
+	if index := next(); index != 5 {
+		t.Fatalf("expected task 5 after a slot freed, got %d", index)
+	}
+	if err := service.Cancel(ctx, ids[6]); err != nil {
+		t.Fatal(err)
+	}
+	close(release[1])
+	if index := next(); index != 7 {
+		t.Fatalf("expected task 7 after canceling task 6, got %d", index)
+	}
+	for _, index := range []int{2, 3, 4, 5, 7} {
+		close(release[index])
+	}
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		allDone := true
+		for i, id := range ids {
+			item, err := service.Get(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i == 6 {
+				if item.Status != model.TaskCanceled {
+					t.Fatalf("canceled task has status %q", item.Status)
+				}
+				continue
+			}
+			allDone = allDone && item.Status == model.TaskSucceeded && len(item.ImageIDs) == 1
+		}
+		if allDone {
+			return
+		}
+		select {
+		case index := <-started:
+			t.Fatalf("unexpected extra upstream request for task %d", index)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for tasks to finish")
+		case <-ticker.C:
+		}
+	}
 }
 
 func testAnimation(t *testing.T) []byte {
@@ -93,9 +240,7 @@ func TestCustomGIFAndBuiltinRefund(t *testing.T) {
 	if err != nil || item.CreditsCharged == nil || *item.CreditsCharged != 0 {
 		t.Fatalf("custom submit %+v, %v", item, err)
 	}
-	if err := runner.processNext(ctx); err != nil {
-		t.Fatal(err)
-	}
+	runNextTask(t, ctx, runner)
 	item, err = service.Get(ctx, item.ID)
 	if err != nil || item.Status != model.TaskSucceeded || len(item.ImageIDs) != 2 {
 		t.Fatalf("custom result %+v, %v", item, err)
@@ -126,9 +271,7 @@ func TestCustomGIFAndBuiltinRefund(t *testing.T) {
 	if account.Balance != 6 {
 		t.Fatalf("expected precharge, got %d", account.Balance)
 	}
-	if err := runner.processNext(ctx); err != nil {
-		t.Fatal(err)
-	}
+	runNextTask(t, ctx, runner)
 	failed, err := service.Get(ctx, built.ID)
 	if err != nil || failed.Status != model.TaskFailed || failed.Error != "上游 HTTP 403 denied [已隐藏]" {
 		t.Fatalf("failed built-in: %+v, %v", failed, err)
@@ -223,9 +366,7 @@ func TestGIFEditKeepsActualOutputFormats(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := runner.processNext(ctx); err != nil {
-				t.Fatal(err)
-			}
+			runNextTask(t, ctx, runner)
 			item, err = service.Get(ctx, item.ID)
 			if err != nil || item.Status != model.TaskSucceeded || len(item.ImageIDs) != len(outputs) {
 				t.Fatalf("GIF edit did not keep all returned images: %+v, %v", item, err)
@@ -318,9 +459,7 @@ func TestCustomImageEditing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := runner.processNext(ctx); err != nil {
-				t.Fatal(err)
-			}
+			runNextTask(t, ctx, runner)
 			task, err = service.Get(ctx, task.ID)
 			if err != nil || task.Status != model.TaskSucceeded {
 				t.Fatalf("%+v, %v", task, err)
@@ -400,9 +539,7 @@ func TestAutomaticCodexGatewayImageEditing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runner.processNext(ctx); err != nil {
-		t.Fatal(err)
-	}
+	runNextTask(t, ctx, runner)
 	task, err = service.Get(ctx, task.ID)
 	if err != nil || task.Status != model.TaskSucceeded {
 		t.Fatalf("Codex gateway edit result: %+v, %v", task, err)

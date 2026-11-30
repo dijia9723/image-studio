@@ -71,7 +71,7 @@ func NewWithConfig(cfg config.Config) (*App, error) {
 		return nil, err
 	}
 
-	runner := task.NewRunner(db, cfg.Storage.Images, models, log, cfg.Generation.UpstreamTimeout)
+	runner := task.NewRunner(db, cfg.Storage.Images, models, log, cfg.Generation)
 	handler := router.New(router.Deps{DB: db, Logger: log, Config: cfg, Models: models, Tasks: tasks, Runner: runner})
 	return &App{Config: cfg, DB: db, Logger: log, handler: handler, runner: runner}, nil
 }

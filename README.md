@@ -15,7 +15,7 @@
 - **素材库**：管理本地导入与生成的图片，支持单张/批量导出。
 - **项目**：按项目组织图片，支持导入、添加与移除。
 - **任务管理**：查看任务状态、取消排队任务、失败重试，防止重复提交。
-- **模型管理**：按「服务商 → 模型」组织配置，支持 OpenAI GPT Image、Gemini、OpenAI 兼容接口和本地 Codex。
+- **模型管理**：按「服务商 → 模型」组织配置，支持 OpenAI GPT Image、Gemini、DashScope 原生（Qwen / 万相）、OpenAI 兼容接口和本地 Codex。
 - **积分**：内置模型创建任务时预扣积分，失败或取消时退还；支持本地配置的一次性兑换码。
 
 ## 技术栈
@@ -154,6 +154,7 @@ wails3 task package INSTALL_SCOPE=machine
 | `generation.openai_base_url` / `openai_api_key` | 内置 GPT Image 凭证，可指向兼容网关 |
 | `generation.gemini_base_url` / `gemini_api_key` | 内置 Gemini 凭证 |
 | `generation.upstream_timeout` | 单次上游生成请求的最长等待时间 |
+| `generation.max_concurrent_tasks` | 工作台任务并发数，默认 `5`，超出后按提交顺序排队 |
 | `credits.redeem_codes` | 一次性兑换码及面额 |
 
 自定义模型不消耗工作台积分，费用由上游账户承担；其 API Key 在「设置 → 模型管理」中按服务商填写。

@@ -189,7 +189,7 @@ func (s *Service) DeleteProvider(ctx context.Context, id int64) error {
 }
 
 func knownProtocol(protocol string) bool {
-	return slices.Contains([]string{Compatible, GPTImage, Gemini, Codex}, protocol)
+	return slices.Contains([]string{Compatible, GPTImage, Gemini, DashScope, Codex}, protocol)
 }
 
 func defaultBaseURL(protocol, raw string) string {
@@ -201,6 +201,8 @@ func defaultBaseURL(protocol, raw string) string {
 		return "https://api.openai.com/v1"
 	case Gemini:
 		return "https://generativelanguage.googleapis.com/v1beta"
+	case DashScope:
+		return "https://dashscope.aliyuncs.com/api/v1"
 	default:
 		return ""
 	}
@@ -209,8 +211,10 @@ func defaultBaseURL(protocol, raw string) string {
 func describeProvider(item model.Provider) model.Provider {
 	item.HasAPIKey = item.APIKey != ""
 	endpoint, err := ParseURL(item.BaseURL)
+	official := endpoint != nil && (endpoint.Hostname() == "api.openai.com" ||
+		endpoint.Hostname() == "generativelanguage.googleapis.com" || endpoint.Hostname() == "dashscope.aliyuncs.com")
 	item.Available = knownProtocol(item.Protocol) && err == nil &&
-		(item.HasAPIKey || (!item.Builtin && endpoint.Hostname() != "api.openai.com" && endpoint.Hostname() != "generativelanguage.googleapis.com"))
+		(item.HasAPIKey || (!item.Builtin && !official))
 	return item
 }
 

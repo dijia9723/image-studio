@@ -89,9 +89,7 @@ func TestTaskExchangeCapturesJSONAndMultipart(t *testing.T) {
 			if before.Code != http.StatusOK || !strings.Contains(before.Body.String(), `"data":null`) {
 				t.Fatalf("unrecorded exchange: %d %v", before.Code, before.Body)
 			}
-			if err := runner.processNext(ctx); err != nil {
-				t.Fatal(err)
-			}
+			runNextTask(t, ctx, runner)
 			item, err = service.Get(ctx, item.ID)
 			if err != nil || item.Status != tc.status {
 				t.Fatalf("task status %s, %v", item.Status, err)

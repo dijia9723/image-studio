@@ -17,3 +17,4 @@ generation:
   gemini_base_url: https://generativelanguage.googleapis.com/v1beta
   gemini_api_key: ""
   upstream_timeout: 30m
+  max_concurrent_tasks: 5

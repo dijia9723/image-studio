@@ -35,7 +35,7 @@ func TestLoadSeparatesDevelopmentAndProduction(t *testing.T) {
 	}
 
 	for path, content := range map[string]string{
-		"server/config/config.dev.yaml": "server:\n  port: 21024\n",
+		"server/config/config.dev.yaml": "server:\n  port: 21024\ngeneration:\n  max_concurrent_tasks: 2\n",
 		"server/config/config.yaml":     "server:\n  port: 21023\n",
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -55,5 +55,8 @@ func TestLoadSeparatesDevelopmentAndProduction(t *testing.T) {
 	}
 	if dev.Server.Port != 21024 || prod.Server.Port != 21023 {
 		t.Fatalf("wrong config selected: dev=%d prod=%d", dev.Server.Port, prod.Server.Port)
+	}
+	if dev.Generation.MaxConcurrentTasks != 2 || prod.Generation.MaxConcurrentTasks != 5 {
+		t.Fatalf("unexpected concurrency: dev=%d prod=%d", dev.Generation.MaxConcurrentTasks, prod.Generation.MaxConcurrentTasks)
 	}
 }

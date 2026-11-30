@@ -77,6 +77,10 @@ func (r *Runner) generate(ctx context.Context, taskID int64, mdl model.Model, pr
 		return r.generateGemini(ctx, taskID, endpoint.String(), mdl.APIKey, body, prompt, input)
 	}
 
+	if mdl.Provider == modelmodule.DashScope {
+		return r.generateDashScope(ctx, taskID, dashScopeEndpoint(endpoint), mdl.APIKey, mdl.RemoteModel, body, prompt, p, input)
+	}
+
 	imageRoute := strings.HasSuffix(endpoint.Path, "/images/generations") || strings.HasSuffix(endpoint.Path, "/images/edits")
 	if imageRoute {
 		endpoint.Path = path.Dir(path.Dir(endpoint.Path))
@@ -314,6 +318,92 @@ func gcd(a, b int) int {
 	return a
 }
 
+// dashScopeEndpoint 把 Base URL 归一化为 DashScope 原生同步生图接口。
+func dashScopeEndpoint(endpoint *url.URL) string {
+	const route = "/api/v1/services/aigc/multimodal-generation/generation"
+	normalized := *endpoint
+	base := strings.TrimRight(endpoint.Path, "/")
+	switch {
+	case strings.HasSuffix(base, "/multimodal-generation/generation"):
+		normalized.Path = base
+	case strings.HasSuffix(base, "/compatible-mode/v1"):
+		normalized.Path = strings.TrimSuffix(base, "/compatible-mode/v1") + route
+	case strings.HasSuffix(base, "/api/v1"):
+		normalized.Path = base + "/services/aigc/multimodal-generation/generation"
+	default:
+		normalized.Path = base + route
+	}
+	normalized.RawPath = ""
+	return normalized.String()
+}
+
+// generateDashScope 调用 DashScope 原生多模态接口，生图和编辑共用同一路由。
+func (r *Runner) generateDashScope(ctx context.Context, taskID int64, endpoint, key, remoteModel string,
+	extras map[string]any, prompt string, p genParams, input model.TaskInput) ([][]byte, error) {
+	content := make([]map[string]any, 0, 2)
+	if len(input.Image) > 0 {
+		content = append(content, map[string]any{"image": imageDataURL(input.MIME, input.Image)})
+	}
+	content = append(content, map[string]any{"text": prompt})
+	parameters := make(map[string]any, len(extras)+2)
+	for name, value := range extras {
+		parameters[name] = value
+	}
+	parameters["n"] = p.Count
+	if p.Size != "" && p.Size != "auto" {
+		parameters["size"] = strings.ReplaceAll(p.Size, "x", "*")
+	} else {
+		delete(parameters, "size")
+	}
+	body := map[string]any{
+		"model": remoteModel,
+		"input": map[string]any{
+			"messages": []map[string]any{{"role": "user", "content": content}},
+		},
+		"parameters": parameters,
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, errors.New("无法构造上游请求")
+	}
+	response, err := r.post(ctx, taskID, endpoint, "Authorization", bearer(key), "application/json", payload)
+	if err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		Output struct {
+			Choices []struct {
+				Message struct {
+					Content []struct {
+						Image string `json:"image"`
+					} `json:"content"`
+				} `json:"message"`
+			} `json:"choices"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(response, &parsed); err != nil {
+		return nil, errors.New("上游未返回有效的图片响应")
+	}
+	base, _ := url.Parse(endpoint)
+	images := make([][]byte, 0, p.Count)
+	for _, choice := range parsed.Output.Choices {
+		for _, item := range choice.Message.Content {
+			if item.Image == "" {
+				continue
+			}
+			data, err := r.download(ctx, resolveURL(base, item.Image), key, base.Host)
+			if err != nil {
+				return nil, err
+			}
+			images = append(images, data)
+		}
+	}
+	if len(images) != p.Count {
+		return nil, fmt.Errorf("上游返回 %d 张图片，任务请求了 %d 张", len(images), p.Count)
+	}
+	return images, nil
+}
+
 func isTimeout(err error) bool {
 	var netErr net.Error
 	return errors.As(err, &netErr) && netErr.Timeout()
@@ -363,9 +453,15 @@ func (r *Runner) post(ctx context.Context, taskID int64, endpoint, authHeader, a
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		responseBody, _ = io.ReadAll(io.LimitReader(response.Body, 64<<10))
-		var failure struct{ Error struct{ Message string } }
+		var failure struct {
+			Error   struct{ Message string } `json:"error"`
+			Message string                   `json:"message"`
+		}
 		_ = json.NewDecoder(bytes.NewReader(responseBody)).Decode(&failure)
 		msg := failure.Error.Message
+		if msg == "" {
+			msg = failure.Message
+		}
 		if auth != "" {
 			msg = strings.ReplaceAll(msg, strings.TrimPrefix(auth, "Bearer "), "[已隐藏]")
 		}

@@ -18,6 +18,7 @@ const protocols = {
   'gpt-image': { name: 'OpenAI GPT Image', model: 'gpt-image-2.6-flare', url: 'https://api.openai.com/v1' },
   openai: { name: 'OpenAI 兼容接口', model: '上游模型 ID', url: 'http://127.0.0.1:8000/v1' },
   gemini: { name: 'Gemini · Nano Banana', model: 'gemini-3.1-flash-image', url: 'https://generativelanguage.googleapis.com/v1beta' },
+  dashscope: { name: 'DashScope 原生（Qwen / 万相）', model: 'qwen-image-3.0-pro', url: 'https://dashscope.aliyuncs.com/api/v1' },
   codex: { name: '本地 Codex', model: 'gpt-image-2', url: '' },
 }
 
@@ -295,8 +296,9 @@ export default function ModelsPanel() {
                   <Select value={String(modelForm.provider_id)} onValueChange={(value) => {
                     const next = providers.find((item) => item.id === Number(value))
                     if (!next) return
-                    const gemini = next.protocol === 'gemini'
-                    setModelForm({ ...modelForm, provider_id: next.id, supports_edit: gemini || modelForm.supports_edit, supports_gif: !gemini && modelForm.supports_gif })
+                    const fixedEdit = next.protocol === 'gemini' || next.protocol === 'dashscope'
+                    const noGif = next.protocol === 'gemini' || next.protocol === 'dashscope'
+                    setModelForm({ ...modelForm, provider_id: next.id, supports_edit: fixedEdit || modelForm.supports_edit, supports_gif: !noGif && modelForm.supports_gif })
                   }}>
                     <SelectTrigger className="h-9 w-full text-xs" aria-label="所属服务商">
                       <SelectValue />
@@ -310,7 +312,7 @@ export default function ModelsPanel() {
                   <Input required aria-label={editingLocalModel ? '图像模型 ID' : '上游模型 ID'} value={modelForm.remote_model} onChange={(e) => setModelForm({ ...modelForm, remote_model: e.target.value })} placeholder={protocols[modelProvider.protocol]?.model ?? '上游模型 ID'} className="h-9 text-xs" />
                   {editingLocalModel && <p className="text-xs text-muted-foreground">填写以 gpt-image- 开头的模型 ID。</p>}
                 </FormField>
-                {modelProvider.protocol !== 'gemini' && <div className="flex flex-wrap gap-4 sm:col-span-2">
+                {modelProvider.protocol !== 'gemini' && modelProvider.protocol !== 'dashscope' && <div className="flex flex-wrap gap-4 sm:col-span-2">
                   <div className="flex items-center gap-2">
                     <Checkbox id="supports-edit" checked={modelForm.supports_edit} onCheckedChange={(checked) => setModelForm({ ...modelForm, supports_edit: checked === true })} />
                     <Label htmlFor="supports-edit" className="text-xs font-normal">启用图片编辑</Label>

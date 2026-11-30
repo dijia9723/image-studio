@@ -51,11 +51,11 @@ type Client struct {
 	timeout time.Duration
 }
 
-func New(timeout time.Duration) *Client {
+func New(timeout time.Duration, maxConcurrent int) *Client {
 	if timeout <= 0 {
 		timeout = 30 * time.Minute
 	}
-	return &Client{active: make(chan struct{}, 1), timeout: timeout}
+	return &Client{active: make(chan struct{}, maxConcurrent), timeout: timeout}
 }
 
 type Request struct {
