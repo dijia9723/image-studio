@@ -8,8 +8,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { endpoints, imageFileUrl, MAX_EDIT_IMAGE_BYTES, type TaskExchange, type TaskRecord } from '@/api'
+import { endpoints, imageFileUrl, type TaskExchange, type TaskRecord } from '@/api'
 import { formatTime } from '@/lib/format'
+import { imageFileFromResult } from '@/lib/images'
 import { activeTask, isImportTask, taskStatus } from '@/lib/tasks'
 import { cn } from '@/lib/utils'
 import { useStudioStore } from '@/store/useStudioStore'
@@ -26,16 +27,6 @@ function focusPrompt() {
   const prompt = document.getElementById('prompt')
   prompt?.focus({ preventScroll: true })
   prompt?.scrollIntoView({ block: window.matchMedia('(min-width: 1024px)').matches ? 'nearest' : 'center' })
-}
-
-async function imageFileFromResult(id: number) {
-  const response = await fetch(imageFileUrl(id))
-  if (!response.ok) throw new Error('无法读取图片')
-  const blob = await response.blob()
-  if (blob.size > MAX_EDIT_IMAGE_BYTES) throw new Error('图片超过 20 MB，无法导入')
-  const mime = blob.type.split(';')[0].trim().toLowerCase()
-  const extension = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : mime === 'image/gif' ? 'gif' : 'png'
-  return new File([blob], `image-${id}.${extension}`, { type: mime || 'image/png' })
 }
 
 function taskImages(task: TaskRecord): CanvasImage[] {

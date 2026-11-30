@@ -202,11 +202,23 @@ const requestApi = {
   delete: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
 }
 
-async function downloadExport(path: string, body: ExportInput & { image_ids?: number[] }, fallbackName: string) {
+type ExportWriter = (blob: Blob, name: string) => void | Promise<void>
+
+function previewExportForm(image: File, options: ExportInput, save: boolean) {
+  const form = new FormData()
+  form.set('image', image)
+  form.set('format', options.format)
+  form.set('quality', String(options.quality))
+  form.set('save', String(save))
+  return form
+}
+
+async function downloadExport(path: string, body: (ExportInput & { image_ids?: number[] }) | FormData, fallbackName: string, write: ExportWriter = saveBlob) {
+  const multipart = body instanceof FormData
   const response = await fetch(`${BASE}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...body, save: false }),
+    headers: multipart ? undefined : { 'Content-Type': 'application/json' },
+    body: multipart ? body : JSON.stringify({ ...body, save: false }),
   })
   if (!response.ok) {
     let message = '导出失败'
@@ -221,7 +233,7 @@ async function downloadExport(path: string, body: ExportInput & { image_ids?: nu
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1]
   const plain = /filename="?([^";]+)"?/i.exec(disposition)?.[1]
   const name = encoded ? decodeURIComponent(encoded) : plain ?? fallbackName
-  saveBlob(blob, name)
+  await write(blob, name)
 }
 
 export function saveBlob(blob: Blob, name: string) {
@@ -328,11 +340,16 @@ export const endpoints = {
     },
     export: (id: number, body: ExportInput) =>
       requestApi.post<ExportSaveResult>(`/api/images/${id}/export`, { ...body, save: true }),
-    download: (id: number, body: ExportInput) => downloadExport(`/api/images/${id}/export`, body, `image-${id}`),
+    download: (id: number, body: ExportInput, write?: ExportWriter) =>
+      downloadExport(`/api/images/${id}/export`, body, `image-${id}`, write),
+    exportPreview: (image: File, body: ExportInput) =>
+      request<ExportSaveResult>('/api/images/export-preview', { method: 'POST', body: previewExportForm(image, body, true) }),
+    downloadPreview: (image: File, body: ExportInput, write?: ExportWriter) =>
+      downloadExport('/api/images/export-preview', previewExportForm(image, body, false), image.name, write),
     exportBatch: (ids: number[], body: ExportInput) =>
       requestApi.post<ExportSaveResult>('/api/images/export-batch', { ...body, image_ids: ids, save: true }),
-    downloadBatch: (ids: number[], body: ExportInput) =>
-      downloadExport('/api/images/export-batch', { ...body, image_ids: ids }, 'image-studio-export.zip'),
+    downloadBatch: (ids: number[], body: ExportInput, write?: ExportWriter) =>
+      downloadExport('/api/images/export-batch', { ...body, image_ids: ids }, 'image-studio-export.zip', write),
   },
   credits: {
     balance: () => requestApi.get<CreditAccount>('/api/credits'),

@@ -12,13 +12,12 @@ import {
   Undo2,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { bumpImageVersion, endpoints, imageFileUrl, saveBlob, type ImageRecord } from '@/api'
+import { bumpImageVersion, endpoints, imageFileUrl, type ImageRecord } from '@/api'
 import ConfirmDialog from '@/components/ConfirmDialog'
+import ExportDialog from '@/components/ExportDialog'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import CanvasViewport from './CanvasViewport'
-
-export type ImageSaveMode = 'new' | 'overwrite'
 
 type CropRect = { x: number; y: number; w: number; h: number }
 type Corner = 'nw' | 'ne' | 'sw' | 'se'
@@ -121,17 +120,37 @@ function resizeCrop(start: CropRect, mode: DragMode, dx: number, dy: number, rat
   }
 }
 
-export default function ImageEditor({ imageId, fileName, format, onCancel, onSaved }: {
+export function ImagePreviewActions({ onExport, onAddToCanvas, onOverwrite, disabled, overwriteDisabled }: {
+  onExport: () => void
+  onAddToCanvas: () => void
+  onOverwrite?: () => void
+  disabled?: boolean
+  overwriteDisabled?: boolean
+}) {
+  return <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+    <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onExport}>
+      <Download aria-hidden="true" />导出
+    </Button>
+    <Button type="button" variant="secondary" size="sm" disabled={disabled} onClick={onAddToCanvas}>
+      <CopyPlus aria-hidden="true" />添加到画布
+    </Button>
+    <Button type="button" size="sm" disabled={disabled || !onOverwrite || overwriteDisabled} onClick={onOverwrite}>
+      <Save aria-hidden="true" />覆盖原图
+    </Button>
+  </div>
+}
+
+export default function ImageEditor({ imageId, fileName, format, onAddToCanvas, onSaved }: {
   imageId: number
   fileName?: string
   format?: string
-  onCancel: () => void
-  onSaved: (record: ImageRecord, mode: ImageSaveMode) => void
+  onAddToCanvas: (file: File) => Promise<void>
+  onSaved: (record: ImageRecord) => void
 }) {
   const frameRef = useRef<HTMLDivElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
   const dragCleanup = useRef<(() => void) | null>(null)
-  const [source, setSource] = useState<{ url: string; image: HTMLImageElement } | null>(null)
+  const [source, setSource] = useState<{ url: string; image: HTMLImageElement; blob: Blob } | null>(null)
   const [loadError, setLoadError] = useState('')
   const [frame, setFrame] = useState({ width: 0, height: 0 })
   const [rotation, setRotation] = useState(0)
@@ -139,7 +158,8 @@ export default function ImageEditor({ imageId, fileName, format, onCancel, onSav
   const [flipV, setFlipV] = useState(false)
   const [crop, setCrop] = useState<CropRect>(FULL_CROP)
   const [preset, setPreset] = useState('free')
-  const [busy, setBusy] = useState<ImageSaveMode | 'download' | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
   const [confirming, setConfirming] = useState(false)
 
   useEffect(() => {
@@ -156,7 +176,7 @@ export default function ImageEditor({ imageId, fileName, format, onCancel, onSav
         url = URL.createObjectURL(blob)
         const image = new Image()
         image.onload = () => {
-          setSource({ url, image })
+          if (!controller.signal.aborted) setSource({ url, image, blob })
           resolve()
         }
         image.onerror = () => reject(new Error('图片解析失败'))
@@ -258,7 +278,7 @@ export default function ImageEditor({ imageId, fileName, format, onCancel, onSav
     }
   }
 
-  async function renderBlob() {
+  async function renderEditedFile(outputFormat = extensionFor(format)) {
     const image = source?.image
     if (!image || fullWidth <= 0 || fullHeight <= 0) throw new Error('图片尚未加载')
     const canvas = document.createElement('canvas')
@@ -283,48 +303,29 @@ export default function ImageEditor({ imageId, fileName, format, onCancel, onSav
     const outputContext = output.getContext('2d')
     if (!outputContext) throw new Error('当前环境不支持图片处理')
     outputContext.drawImage(canvas, cropX, cropY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight)
-    const blob = await new Promise<Blob | null>((resolve) => output.toBlob(resolve, mimeFor(format), 0.92))
+    const blob = await new Promise<Blob | null>((resolve) => output.toBlob(resolve, mimeFor(outputFormat), 0.92))
     if (!blob) throw new Error('导出图片失败')
-    return blob
+    const extension = extensionFor(blob.type.split('/')[1])
+    return new File([blob], `${baseName(fileName)}-编辑.${extension}`, { type: blob.type })
   }
 
-  function buildFile(blob: Blob) {
-    const extension = extensionFor(format)
-    return new File([blob], `${baseName(fileName)}-编辑.${extension}`, { type: blob.type || mimeFor(format) })
-  }
-
-  async function download() {
-    if (busy) return
-    setBusy('download')
+  async function save(mode: 'add' | 'overwrite') {
+    if (busy || !source) return
+    setBusy(true)
     try {
-      saveBlob(await renderBlob(), `${baseName(fileName)}-编辑.${extensionFor(format)}`)
-      toast.success('已生成编辑后的图片')
-    } catch (error) {
-      toast.error('处理图片失败', { description: error instanceof Error ? error.message : '请重试' })
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  async function save(mode: ImageSaveMode) {
-    if (busy) return
-    setBusy(mode)
-    try {
-      const file = buildFile(await renderBlob())
-      if (mode === 'new') {
-        const record = await endpoints.images.create(file, imageId)
-        toast.success('已另存为新图', { description: '可在素材库或当前任务中查看' })
-        onSaved(record, mode)
+      const file = hasChanges ? await renderEditedFile() : new File([source.blob], fileName || `image-${imageId}.${extensionFor(format)}`, { type: source.blob.type })
+      if (mode === 'add') {
+        await onAddToCanvas(file)
       } else {
         const record = await endpoints.images.replace(imageId, file)
         bumpImageVersion(imageId)
         toast.success('已覆盖原图')
-        onSaved(record, mode)
+        onSaved(record)
       }
     } catch (error) {
-      toast.error(mode === 'new' ? '另存失败' : '覆盖失败', { description: error instanceof Error ? error.message : '请重试' })
+      toast.error(mode === 'add' ? '添加到画布失败' : '覆盖失败', { description: error instanceof Error ? error.message : '请重试' })
     } finally {
-      setBusy(null)
+      setBusy(false)
     }
   }
 
@@ -422,20 +423,17 @@ export default function ImageEditor({ imageId, fileName, format, onCancel, onSav
             </Button>
           ))}
         </div>
-        <div className="ml-auto flex items-center gap-1.5">
-          <Button type="button" variant="ghost" size="sm" disabled={!!busy} onClick={onCancel}>取消</Button>
-          <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void download()}>
-            <Download aria-hidden="true" />下载
-          </Button>
-          <Button type="button" variant="secondary" size="sm" disabled={!!busy} onClick={() => void save('new')}>
-            <CopyPlus aria-hidden="true" />另存为新图
-          </Button>
-          <Button type="button" size="sm" disabled={!!busy} onClick={() => setConfirming(true)}>
-            <Save aria-hidden="true" />覆盖原图
-          </Button>
-        </div>
+        <ImagePreviewActions
+          disabled={busy || !source}
+          overwriteDisabled={!hasChanges}
+          onExport={() => setExportOpen(true)}
+          onAddToCanvas={() => void save('add')}
+          onOverwrite={() => setConfirming(true)}
+        />
       </div>
 
+      <ExportDialog open={exportOpen} imageId={imageId} fileName={fileName} onOpenChange={setExportOpen}
+        editedSource={hasChanges ? { format: extensionFor(format), render: () => renderEditedFile('png') } : undefined} />
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}

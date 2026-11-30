@@ -26,6 +26,7 @@ func (m *Module) Register(api *gin.RouterGroup) {
 	group.PUT("/:id/file", m.handler.ReplaceFile)
 	group.GET("/:id/export", m.handler.Export)
 	group.POST("/:id/export", m.handler.Export)
+	group.POST("/export-preview", m.handler.ExportPreview)
 	group.POST("/export-batch", m.handler.ExportBatch)
 	group.DELETE("/:id", m.handler.Delete)
 }

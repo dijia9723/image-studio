@@ -67,7 +67,12 @@ func (s *Service) Process(ctx context.Context, id int64, format string, quality 
 	if base == "" {
 		base = fmt.Sprintf("image-%d", item.ID)
 	}
+	return encodeExport(source, base, target, quality)
+}
+
+func encodeExport(source image.Image, base, target string, quality int) (ExportAsset, error) {
 	var buf bytes.Buffer
+	var ext string
 	switch target {
 	case "jpeg":
 		if err := jpeg.Encode(&buf, flatten(source), &jpeg.Options{Quality: clampQuality(quality)}); err != nil {
@@ -84,6 +89,8 @@ func (s *Service) Process(ctx context.Context, id int64, format string, quality 
 			return ExportAsset{}, err
 		}
 		ext = "webp"
+	default:
+		return ExportAsset{}, ErrUnsupportedFormat
 	}
 	return ExportAsset{Data: buf.Bytes(), Name: base + "." + ext, Ext: ext, MIME: mimeByExt(ext)}, nil
 }

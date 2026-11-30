@@ -2,11 +2,14 @@ package image
 
 import (
 	"errors"
+	"image/png"
+	"io"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -104,7 +107,61 @@ func (h *Handler) Export(c *gin.Context) {
 		response.Fail(c, errcode.Internal)
 		return
 	}
-	if !req.Save {
+	serveExport(c, asset, req.Save)
+}
+
+// ExportPreview exports an edited PNG without creating or replacing an image record.
+func (h *Handler) ExportPreview(c *gin.Context) {
+	const maxPreviewBytes = 128 << 20
+	const maxPreviewPixels = 64 << 20
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxPreviewBytes)
+	if err := c.Request.ParseMultipartForm(2 << 20); err != nil {
+		response.FailWithMessage(c, errcode.InvalidParam, "无法读取预览图片")
+		return
+	}
+	defer c.Request.MultipartForm.RemoveAll()
+	format := normalizeFormat(c.PostForm("format"))
+	if format == "" || format == "original" {
+		response.FailWithMessage(c, errcode.InvalidParam, "不支持的导出格式")
+		return
+	}
+	save := c.PostForm("save") == "true"
+	if save && savedialog.Pick == nil {
+		response.Success(c, gin.H{"saved": false, "unsupported": true})
+		return
+	}
+	file, header, err := c.Request.FormFile("image")
+	if err != nil {
+		response.FailWithMessage(c, errcode.InvalidParam, "未收到预览图片")
+		return
+	}
+	defer file.Close()
+	config, err := png.DecodeConfig(file)
+	if err != nil || config.Height <= 0 || config.Width <= 0 || config.Width > maxPreviewPixels/config.Height {
+		response.FailWithMessage(c, errcode.InvalidParam, "无法读取预览图片或图片尺寸过大")
+		return
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		response.Fail(c, errcode.Internal)
+		return
+	}
+	source, err := png.Decode(file)
+	if err != nil {
+		response.FailWithMessage(c, errcode.InvalidParam, "无法读取预览图片")
+		return
+	}
+	name := importedName(header.Filename, "png")
+	quality, _ := strconv.Atoi(c.PostForm("quality"))
+	asset, err := encodeExport(source, strings.TrimSuffix(name, filepath.Ext(name)), format, quality)
+	if err != nil {
+		response.Fail(c, errcode.Internal)
+		return
+	}
+	serveExport(c, asset, save)
+}
+
+func serveExport(c *gin.Context, asset ExportAsset, save bool) {
+	if !save {
 		c.Header("Access-Control-Expose-Headers", "Content-Disposition")
 		c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": asset.Name}))
 		c.Data(http.StatusOK, asset.MIME, asset.Data)

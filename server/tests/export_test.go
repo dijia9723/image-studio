@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 
 	"image-studio/server/internal/model"
 	imagestore "image-studio/server/internal/modules/image"
+	"image-studio/server/shared/savedialog"
 )
 
 func TestImageExportFormats(t *testing.T) {
@@ -120,5 +122,75 @@ func TestImageExportEndpoint(t *testing.T) {
 	var result map[string]any
 	if err := json.Unmarshal(saved.Data, &result); err != nil || result["unsupported"] != true {
 		t.Fatalf("unexpected save result: %s", saved.Data)
+	}
+}
+
+func TestEditedPreviewExport(t *testing.T) {
+	app := newTestApp(t)
+	path := filepath.Join(t.TempDir(), "edited")
+	previous := savedialog.Pick
+	t.Cleanup(func() { savedialog.Pick = previous })
+	savedialog.Pick = func(name, ext string) (string, bool, error) {
+		if name != "preview-编辑.webp" || ext != "webp" {
+			t.Fatalf("unexpected picker defaults: %q, %q", name, ext)
+		}
+		return path, true, nil
+	}
+
+	for _, tc := range []struct {
+		format, decoded string
+		save            bool
+	}{
+		{"jpg", "jpeg", false},
+		{"webp", "webp", true},
+	} {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		part, err := form.CreateFormFile("image", "preview-编辑.png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(part, image.NewRGBA(image.Rect(0, 0, 4, 6))); err != nil {
+			t.Fatal(err)
+		}
+		if err := form.WriteField("format", tc.format); err != nil {
+			t.Fatal(err)
+		}
+		if tc.save {
+			if err := form.WriteField("save", "true"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/images/export-preview", &body)
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		resp := httptest.NewRecorder()
+		app.Handler().ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("preview export: status=%d body=%s", resp.Code, resp.Body.String())
+		}
+		data := resp.Body.Bytes()
+		if tc.save {
+			data, err = os.ReadFile(path + ".webp")
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else if resp.Header().Get("Content-Type") != "image/jpeg" {
+			t.Fatalf("unexpected attachment type: %s", resp.Header().Get("Content-Type"))
+		}
+		decoded, format, err := image.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if format != tc.decoded || decoded.Bounds().Size() != image.Pt(4, 6) {
+			t.Fatalf("preview export: format=%s bounds=%v", format, decoded.Bounds())
+		}
+	}
+
+	var count int64
+	if err := app.DB.Model(&model.Image{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("preview export added image records: %d, %v", count, err)
 	}
 }

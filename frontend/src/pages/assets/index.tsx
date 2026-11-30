@@ -322,9 +322,7 @@ export default function AssetsPage() {
       <ImagePreviewDialog
         image={preview && { id: preview.id, alt: preview.prompt || preview.file_name, prompt: preview.prompt }}
         onClose={() => setPreview(null)}
-        onSaved={(record, mode) => setImages((current) => mode === 'overwrite'
-          ? current.map((item) => item.id === record.id ? record : item)
-          : [record, ...current])}
+        onSaved={(record) => setImages((current) => current.map((item) => item.id === record.id ? record : item))}
       />
       <ExportDialog open={exportId !== null} imageId={exportId} onOpenChange={(open) => { if (!open) setExportId(null) }} />
     </PageShell>

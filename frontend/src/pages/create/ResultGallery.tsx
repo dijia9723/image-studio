@@ -3,13 +3,18 @@ import * as ContextMenu from '@radix-ui/react-context-menu'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { Download, Ellipsis, ImageOff, Maximize2, Settings2, Trash2, WandSparkles, X } from 'lucide-react'
-import { endpoints, imageFileUrl, type ImageRecord, type TaskRecord } from '@/api'
+import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
+import { endpoints, imageFileUrl, MAX_EDIT_IMAGE_BYTES, type ImageRecord, type TaskRecord } from '@/api'
+import ExportDialog from '@/components/ExportDialog'
 import { Button } from '@/components/ui/button'
 import { formatSize, formatTime } from '@/lib/format'
+import { imageFileFromResult } from '@/lib/images'
 import { isImportTask } from '@/lib/tasks'
 import { cn } from '@/lib/utils'
+import { useStudioStore } from '@/store/useStudioStore'
 import CanvasViewport from './CanvasViewport'
-import ImageEditor, { type ImageSaveMode } from './ImageEditor'
+import ImageEditor, { ImagePreviewActions } from './ImageEditor'
 
 const formatLabels: Record<string, string> = { jpg: 'JPEG', jpeg: 'JPEG', png: 'PNG', webp: 'WebP', gif: 'GIF' }
 
@@ -215,28 +220,79 @@ export type PreviewTarget = {
   origin?: { model?: string | null; createdAt?: string }
 }
 
+function ReadOnlyPreview({ image, fileName, onAddToCanvas }: {
+  image: PreviewTarget
+  fileName?: string
+  onAddToCanvas: (file: File) => Promise<void>
+}) {
+  const [exportOpen, setExportOpen] = useState(false)
+  const [adding, setAdding] = useState(false)
+
+  async function add() {
+    if (adding) return
+    setAdding(true)
+    try {
+      await onAddToCanvas(await imageFileFromResult(image.id, fileName))
+    } catch (error) {
+      toast.error('添加到画布失败', { description: error instanceof Error ? error.message : '请重试' })
+    } finally {
+      setAdding(false)
+    }
+  }
+
+  return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-black/30">
+    <CanvasViewport canZoom>
+      <img src={imageFileUrl(image.id)} alt={image.alt} draggable={false}
+        className="mx-auto block max-h-[calc(94dvh-9rem)] max-w-full select-none object-contain" />
+    </CanvasViewport>
+    <div className="flex shrink-0 border-t border-border bg-card px-3 py-2">
+      <ImagePreviewActions disabled={adding} onExport={() => setExportOpen(true)} onAddToCanvas={() => void add()} />
+    </div>
+    <ExportDialog open={exportOpen} imageId={image.id} fileName={fileName} onOpenChange={setExportOpen} />
+  </div>
+}
+
 export function ImagePreviewDialog({ image, onClose, onSaved }: {
   image: PreviewTarget | null
   onClose: () => void
-  onSaved?: (image: ImageRecord, mode: ImageSaveMode) => void
+  onSaved?: (image: ImageRecord) => void
 }) {
-  const [info, setInfo] = useState<ImageRecord | null>(null)
+  const navigate = useNavigate()
+  const [record, setRecord] = useState<ImageRecord | null>(null)
   const imageId = image?.id
+  const info = record?.id === imageId ? record : null
   useEffect(() => {
     if (imageId === undefined) {
-      setInfo(null)
+      setRecord(null)
       return
     }
     const controller = new AbortController()
-    setInfo(null)
+    setRecord(null)
     void endpoints.images.get(imageId, controller.signal).then((record) => {
-      if (!controller.signal.aborted) setInfo(record)
+      if (!controller.signal.aborted) setRecord(record)
     }).catch(() => undefined)
     return () => controller.abort()
   }, [imageId])
 
   const prompt = info?.prompt || image?.prompt
   const editable = Boolean(info && info.format.toLowerCase() !== 'gif')
+
+  async function addToCanvas(file: File) {
+    if (file.size > MAX_EDIT_IMAGE_BYTES) throw new Error('图片超过 20 MB，无法导入')
+    const { projectId, tasks, selectedTask } = useStudioStore.getState()
+    if (projectId === null) throw new Error('请先打开项目')
+    const current = tasks.find((task) => task.id === selectedTask) ?? tasks[0]
+    const target = current && isImportTask(current) && current.status === 'succeeded' && current.project_id === projectId
+      ? current.id : undefined
+    const imported = await endpoints.projects.importImage(projectId, file, target)
+    const state = useStudioStore.getState()
+    const taskId = imported.task_id ?? undefined
+    onClose()
+    state.openTask(projectId, taskId)
+    navigate('/create', { state: { projectId, taskId } })
+    void state.refreshProjects().catch(() => undefined)
+    toast.success('已添加到画布')
+  }
 
   return (
     <Dialog.Root open={image !== null} onOpenChange={(open) => { if (!open) onClose() }}>
@@ -260,45 +316,41 @@ export function ImagePreviewDialog({ image, onClose, onSaved }: {
           </div>
           <div className="flex min-h-0 min-w-0 flex-1">
             {editable ? <ImageEditor
+              key={image.id}
               imageId={image.id}
               fileName={info?.file_name}
               format={info?.format}
-              onCancel={onClose}
-              onSaved={(record, mode) => {
-                onSaved?.(record, mode)
+              onAddToCanvas={addToCanvas}
+              onSaved={(record) => {
+                onSaved?.(record)
                 onClose()
               }}
-            /> : <>
-              <CanvasViewport canZoom>
-                <img src={imageFileUrl(image.id)} alt={image.alt} draggable={false}
-                  className="mx-auto block max-h-[calc(94dvh-9rem)] max-w-full select-none object-contain" />
-              </CanvasViewport>
-              <aside className="hidden w-64 shrink-0 overflow-y-auto border-l border-border p-3 sm:block" aria-label="图片信息">
-                <div className="space-y-4 text-xs">
-                  <section className="space-y-1.5">
-                    <h3 className="text-[11px] font-medium text-muted-foreground">图片属性</h3>
-                    <dl className="space-y-1.5">
-                      <DetailRow label="尺寸">{info ? `${info.width} × ${info.height}` : '—'}</DetailRow>
-                      <DetailRow label="格式">{formatLabel(info?.format)}</DetailRow>
-                      <DetailRow label="大小">{formatSize(info?.size ?? 0) || '—'}</DetailRow>
-                      <DetailRow label="文件名">{info?.file_name || '—'}</DetailRow>
-                      <DetailRow label="创建时间">{formatDateTime(info?.created_at)}</DetailRow>
-                    </dl>
-                  </section>
-                  {image.origin && <section className="space-y-1.5">
-                    <h3 className="text-[11px] font-medium text-muted-foreground">生成信息</h3>
-                    <dl className="space-y-1.5">
-                      <DetailRow label="模型">{image.origin.model || '—'}</DetailRow>
-                      <DetailRow label="生成时间">{formatDateTime(image.origin.createdAt)}</DetailRow>
-                    </dl>
-                  </section>}
-                  {prompt && <section className="space-y-1.5">
-                    <h3 className="text-[11px] font-medium text-muted-foreground">提示词</h3>
-                    <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground/90">{prompt}</p>
-                  </section>}
-                </div>
-              </aside>
-            </>}
+            /> : <ReadOnlyPreview key={image.id} image={image} fileName={info?.file_name} onAddToCanvas={addToCanvas} />}
+            <aside className="hidden w-64 shrink-0 overflow-y-auto border-l border-border p-3 text-xs sm:block" aria-label="图片信息">
+              <div className="space-y-4">
+                <section className="space-y-1.5">
+                  <h3 className="text-[11px] font-medium text-muted-foreground">图片属性</h3>
+                  <dl className="space-y-1.5">
+                    <DetailRow label="尺寸">{info ? `${info.width} × ${info.height}` : '—'}</DetailRow>
+                    <DetailRow label="格式">{formatLabel(info?.format)}</DetailRow>
+                    <DetailRow label="大小">{formatSize(info?.size ?? 0) || '—'}</DetailRow>
+                    <DetailRow label="文件名">{info?.file_name || '—'}</DetailRow>
+                    <DetailRow label="创建时间">{formatDateTime(info?.created_at)}</DetailRow>
+                  </dl>
+                </section>
+                {image.origin && <section className="space-y-1.5">
+                  <h3 className="text-[11px] font-medium text-muted-foreground">生成信息</h3>
+                  <dl className="space-y-1.5">
+                    <DetailRow label="模型">{image.origin.model || '—'}</DetailRow>
+                    <DetailRow label="生成时间">{formatDateTime(image.origin.createdAt)}</DetailRow>
+                  </dl>
+                </section>}
+                {prompt && <section className="space-y-1.5">
+                  <h3 className="text-[11px] font-medium text-muted-foreground">提示词</h3>
+                  <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground/90">{prompt}</p>
+                </section>}
+              </div>
+            </aside>
           </div>
         </Dialog.Content>
       </Dialog.Portal>}
@@ -309,7 +361,7 @@ export function ImagePreviewDialog({ image, onClose, onSaved }: {
 export function ImagePreview({ image, onClose, onSaved }: {
   image: CanvasImage | null
   onClose: () => void
-  onSaved?: (record: ImageRecord, mode: ImageSaveMode) => void
+  onSaved?: (record: ImageRecord) => void
 }) {
   const imported = image ? isImportTask(image.task) : false
   return <ImagePreviewDialog
