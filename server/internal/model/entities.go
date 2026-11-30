@@ -7,15 +7,17 @@ type HiddenModel struct {
 }
 
 type Provider struct {
-	ID        int64  `json:"id" gorm:"primaryKey;autoIncrement"`
-	Name      string `json:"name" gorm:"not null"`
-	Protocol  string `json:"protocol" gorm:"not null"`
-	BaseURL   string `json:"base_url" gorm:"not null"`
-	APIKey    string `json:"-" gorm:"not null;default:''"`
-	HasAPIKey bool   `json:"has_api_key" gorm:"-"`
-	Builtin   bool   `json:"builtin" gorm:"-"`
-	Available bool   `json:"available" gorm:"-"`
-	CreatedAt string `json:"created_at" gorm:"not null"`
+	ID                int64  `json:"id" gorm:"primaryKey;autoIncrement"`
+	Name              string `json:"name" gorm:"not null"`
+	Protocol          string `json:"protocol" gorm:"not null"`
+	BaseURL           string `json:"base_url" gorm:"not null"`
+	ImageAPIBaseURL   string `json:"image_api_base_url,omitempty" gorm:"-"`
+	ImageAPIAutomatic bool   `json:"image_api_automatic,omitempty" gorm:"-"`
+	APIKey            string `json:"-" gorm:"not null;default:''"`
+	HasAPIKey         bool   `json:"has_api_key" gorm:"-"`
+	Builtin           bool   `json:"builtin" gorm:"-"`
+	Available         bool   `json:"available" gorm:"-"`
+	CreatedAt         string `json:"created_at" gorm:"not null"`
 }
 
 // Model 表示用户导入的模型配置。
@@ -34,6 +36,7 @@ type Model struct {
 	RemoteModel    string    `json:"remote_model"`
 	SupportsEdit   bool      `json:"supports_edit"`
 	SupportsGIF    bool      `json:"supports_gif"`
+	JSONImageEdits bool      `json:"-" gorm:"-"`
 	Visible        bool      `json:"visible" gorm:"not null;default:true"`
 	HasAPIKey      bool      `json:"has_api_key" gorm:"-"`
 	Builtin        bool      `json:"builtin" gorm:"-"`

@@ -15,7 +15,7 @@
 - **素材库**：管理本地导入与生成的图片，支持单张/批量导出。
 - **项目**：按项目组织图片，支持导入、添加与移除。
 - **任务管理**：查看任务状态、取消排队任务、失败重试，防止重复提交。
-- **模型管理**：按「服务商 → 模型」组织配置，支持 OpenAI GPT Image、Gemini 及 OpenAI 兼容接口；修改共享连接前需结束相关任务。
+- **模型管理**：按「服务商 → 模型」组织配置，支持 OpenAI GPT Image、Gemini、OpenAI 兼容接口和本地 Codex。
 - **积分**：内置模型创建任务时预扣积分，失败或取消时退还；支持本地配置的一次性兑换码。
 
 ## 技术栈
@@ -157,6 +157,24 @@ wails3 task package INSTALL_SCOPE=machine
 | `credits.redeem_codes` | 一次性兑换码及面额 |
 
 自定义模型不消耗工作台积分，费用由上游账户承担；其 API Key 在「设置 → 模型管理」中按服务商填写。
+
+### 本地 Codex 生图
+
+在运行 Image Studio 的机器上安装并登录 Codex CLI，确认当前 Codex 配置能使用内置生图工具。然后在「设置 → 模型管理 → 添加本地服务」中保存 Codex，工作台会自动出现「本地 Codex」下的「GPT Image 2」。Image Studio 通过开源的 Codex App Server 复用本机登录和上游配置，无需在模型管理填写密钥。CLI 须能从 `PATH` 找到，也可通过 `IMAGE_STUDIO_CODEX_BIN` 指定原生可执行文件的绝对路径。 [Codex CLI 源码](https://github.com/openai/codex) · [App Server 文档](https://learn.chatgpt.com/docs/app-server)
+
+工作台支持文生图和参考图编辑，输出 PNG。画面比例作为提示传给 Codex，最终尺寸由上游决定。生成会使用当前 Codex 提供方的权限、额度和计费规则。如果当前会话只配置了 API Key 且没有内置生图工具，请使用有生图权限的 ChatGPT 登录。
+
+本地 Codex 支持编辑以 `gpt-image-` 开头的模型 ID。每个模型都可独立显示或隐藏。「同步模型」从 Codex CLI 读取目录，只添加尚未配置的 GPT Image 模型。
+
+Image Studio 自动复用本机 Codex 配置中带 API Key 的网关。工作台和本机 API 都会把所选模型 ID 发给该上游。也可在「本地 Codex → 编辑服务商」手动配置 GPT Image API。自动复用从本机读取文件存储的 API Key 或网关配置的密钥，密钥留在进程内存中。没有可复用网关时，使用 Codex 内置生图工具的 `gpt-image-2`。
+
+添加并显示模型后，本机脚本也可以使用 `GET /v1/models` 和 `POST /v1/images/generations`。Base URL 显示在模型管理中，正式版默认是 `http://127.0.0.1:19723/v1`。接口要求 Image Studio 监听回环地址，返回的图片位于 `data[].b64_json`。
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:19723/v1/images/generations `
+  -Method Post -ContentType application/json `
+  -Body '{"model":"gpt-image-2","prompt":"A white ceramic cup on a lavender backdrop","n":1}'
+```
 
 ## API 概览
 

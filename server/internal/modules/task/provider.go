@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"image-studio/server/internal/model"
+	"image-studio/server/internal/modules/codex"
 	modelmodule "image-studio/server/internal/modules/model"
 )
 
@@ -41,6 +42,12 @@ func upstreamClient(timeout time.Duration) *http.Client {
 }
 
 func (r *Runner) generate(ctx context.Context, taskID int64, mdl model.Model, prompt string, p genParams, input model.TaskInput) ([][]byte, error) {
+	if mdl.Provider == modelmodule.Codex {
+		return r.codex.Generate(ctx, codex.Request{
+			Prompt: prompt, Size: p.Size, Count: p.Count, Transparent: p.Background == "transparent",
+			Reference: input.Image, ReferenceMIME: input.MIME,
+		})
+	}
 	endpoint, err := modelmodule.ParseURL(mdl.BaseURL)
 	if err != nil {
 		return nil, err
@@ -94,6 +101,9 @@ func (r *Runner) generate(ctx context.Context, taskID int64, mdl model.Model, pr
 	}
 	if mdl.Provider == modelmodule.GPTImage {
 		delete(body, "response_format")
+		if p.Format == "base64" {
+			delete(body, "output_format")
+		}
 	}
 	if p.Format == "gif" {
 		delete(body, "output_compression")
@@ -105,7 +115,7 @@ func (r *Runner) generate(ctx context.Context, taskID int64, mdl model.Model, pr
 		return nil, errors.New("请在模型配置中启用 GIF")
 	}
 
-	data, contentType, err := encodeImageRequest(body, input)
+	data, contentType, err := encodeImageRequest(body, input, mdl.JSONImageEdits)
 	if err != nil {
 		return nil, err
 	}
@@ -145,8 +155,15 @@ func (r *Runner) generate(ctx context.Context, taskID int64, mdl model.Model, pr
 	return images, nil
 }
 
-func encodeImageRequest(body map[string]any, input model.TaskInput) ([]byte, string, error) {
-	if len(input.Image) == 0 {
+func encodeImageRequest(body map[string]any, input model.TaskInput, jsonEdits bool) ([]byte, string, error) {
+	if len(input.Image) == 0 || jsonEdits {
+		if len(input.Image) != 0 {
+			// Codex-compatible gateways accept edit images and masks as JSON references.
+			body["images"] = []map[string]string{{"image_url": imageDataURL(input.MIME, input.Image)}}
+			if len(input.Mask) != 0 {
+				body["mask"] = map[string]string{"image_url": imageDataURL("image/png", input.Mask)}
+			}
+		}
 		data, err := json.Marshal(body)
 		return data, "application/json", err
 	}
@@ -177,6 +194,10 @@ func encodeImageRequest(body map[string]any, input model.TaskInput) ([]byte, str
 		return nil, "", err
 	}
 	return buffer.Bytes(), writer.FormDataContentType(), nil
+}
+
+func imageDataURL(mimeType string, data []byte) string {
+	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data)
 }
 
 func writeImagePart(writer *multipart.Writer, field, mimeType string, data []byte) error {
@@ -318,7 +339,7 @@ func (r *Runner) post(ctx context.Context, taskID int64, endpoint, authHeader, a
 		authHeader = ""
 	}
 	secret := strings.TrimPrefix(auth, "Bearer ")
-	recorded := r.recordRequest(ctx, taskID, endpoint, authHeader, contentType, data, secret)
+	recorded := taskID > 0 && r.recordRequest(ctx, taskID, endpoint, authHeader, contentType, data, secret)
 	response, err := r.client.Do(request)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || isTimeout(err) {

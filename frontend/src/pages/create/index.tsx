@@ -111,7 +111,7 @@ export default function CreatePage() {
   const inputUrl = editPreview?.file === upload ? editPreview?.url : undefined
   const editModel = models.find((item) => item.id === (editing ? modelId : drafts.edit?.modelId))
   const editFormat = editing ? format : drafts.edit?.format
-  const enableMask = editModel?.provider !== 'gemini' && !(editModel?.supports_gif && editFormat === 'GIF')
+  const enableMask = editModel?.provider !== 'gemini' && editModel?.provider !== 'codex' && !(editModel?.supports_gif && editFormat === 'GIF')
 
   useLayoutEffect(() => {
     setGalleryScope(null)

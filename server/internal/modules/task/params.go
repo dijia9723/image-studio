@@ -31,6 +31,10 @@ func parseParams(raw string, mdl model.Model, input model.TaskInput) (genParams,
 	if raw != "" && (strings.TrimSpace(raw) == "null" || json.Unmarshal([]byte(raw), &p) != nil) {
 		return p, invalid("生成参数必须是 JSON 对象")
 	}
+	return validateParams(p, mdl, input)
+}
+
+func validateParams(p genParams, mdl model.Model, input model.TaskInput) (genParams, error) {
 	p.Size = strings.ReplaceAll(option(p.Size, map[string]string{"自动": "auto"}), "×", "x")
 	if p.Size != "" && p.Size != "auto" && !imageSize.MatchString(p.Size) {
 		return p, invalid("尺寸请填写 WIDTHxHEIGHT 或 auto")
@@ -47,6 +51,21 @@ func parseParams(raw string, mdl model.Model, input model.TaskInput) (genParams,
 	}
 	if len(input.Image) != 0 && !mdl.SupportsEdit {
 		return p, invalid("当前模型未启用图片编辑")
+	}
+	if mdl.Provider == modelmodule.Codex {
+		if len(input.Mask) != 0 {
+			return p, invalid("Codex 编辑请用提示词描述修改区域")
+		}
+		if p.Format != "" && p.Format != "png" && p.Format != "base64" {
+			return p, invalid("Codex 生图支持 PNG 输出")
+		}
+		if (p.Quality != "" && p.Quality != "auto") || (p.Moderation != "" && p.Moderation != "auto") ||
+			p.Complexity != "" || p.Compression != nil || p.FrameCount != 0 || p.FrameDuration != 0 {
+			return p, invalid("Codex 生图支持尺寸提示、背景和 PNG 输出")
+		}
+		if p.Background != "" && p.Background != "auto" && p.Background != "opaque" && p.Background != "transparent" {
+			return p, invalid("Codex 生图的背景请使用 auto、opaque 或 transparent")
+		}
 	}
 	switch p.Format {
 	case "gif":

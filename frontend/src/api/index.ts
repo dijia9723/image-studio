@@ -40,20 +40,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return payload.data
 }
 
-export type ProviderProtocol = 'openai' | 'gpt-image' | 'gemini'
+export type ProviderProtocol = 'openai' | 'gpt-image' | 'gemini' | 'codex'
 
 export type ProviderConfig = {
   id: number
   name: string
   protocol: ProviderProtocol
   base_url: string
+  image_api_base_url?: string
+  image_api_automatic?: boolean
   has_api_key: boolean
   builtin: boolean
   available: boolean
   created_at: string
 }
 
-export type ProviderInput = Pick<ProviderConfig, 'name' | 'protocol' | 'base_url'> & { api_key?: string }
+export type ProviderInput = Pick<ProviderConfig, 'name' | 'protocol' | 'base_url' | 'image_api_base_url'> & { api_key?: string }
 
 export type ModelConfig = {
   id: number
@@ -237,6 +239,7 @@ export const endpoints = {
   providers: {
     list: () => requestApi.get<ProviderConfig[]>('/api/providers'),
     create: (body: ProviderInput) => requestApi.post<ProviderConfig>('/api/providers', body),
+    syncModels: (id: number) => requestApi.post<{ added: number }>(`/api/providers/${id}/sync-models`),
     update: (id: number, body: ProviderInput) => request<ProviderConfig>(`/api/providers/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
     remove: (id: number) => requestApi.delete<null>(`/api/providers/${id}`),
   },

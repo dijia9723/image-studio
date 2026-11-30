@@ -13,6 +13,7 @@ func (s *Service) Register(api *gin.RouterGroup) {
 	providers := api.Group("/providers")
 	providers.GET("", handler.ListProviders)
 	providers.POST("", handler.SaveProvider)
+	providers.POST("/:id/sync-models", handler.SyncProviderModels)
 	providers.PUT("/:id", handler.SaveProvider)
 	providers.DELETE("/:id", handler.DeleteProvider)
 }

@@ -19,6 +19,7 @@ import (
 	"gorm.io/gorm"
 
 	"image-studio/server/internal/model"
+	"image-studio/server/internal/modules/codex"
 	modelmodule "image-studio/server/internal/modules/model"
 )
 
@@ -29,13 +30,14 @@ type Runner struct {
 	logger  *slog.Logger
 	client  *http.Client
 	timeout time.Duration
+	codex   *codex.Client
 }
 
 func NewRunner(db *gorm.DB, dir string, models *modelmodule.Service, logger *slog.Logger, timeout time.Duration) *Runner {
 	if timeout <= 0 {
 		timeout = 30 * time.Minute
 	}
-	return &Runner{db: db, dir: dir, models: models, logger: logger, client: upstreamClient(timeout), timeout: timeout}
+	return &Runner{db: db, dir: dir, models: models, logger: logger, client: upstreamClient(timeout), timeout: timeout, codex: codex.New(timeout)}
 }
 
 func (r *Runner) Run(ctx context.Context) {

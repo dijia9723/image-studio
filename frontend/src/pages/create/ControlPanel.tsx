@@ -95,9 +95,10 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
   }
   const gpt = selected?.provider === 'gpt-image'
   const gemini = selected?.provider === 'gemini'
+  const codex = selected?.provider === 'codex'
   const advanced = gpt && /^gpt-image-2\.[56]-/.test(selected.remote_model)
   const gif = Boolean(selected?.supports_gif && state.format === 'GIF')
-  const formats = gpt ? ['PNG', 'JPEG', 'WebP', 'Base64'] : ['上游默认', 'Base64']
+  const formats = gpt ? ['PNG', 'JPEG', 'WebP', 'Base64'] : codex ? ['PNG', 'Base64'] : ['上游默认', 'Base64']
   if (selected?.supports_gif) formats.push('GIF')
   const format = formats.includes(state.format) ? state.format : formats[0]
   const count = gemini ? 1 : state.count
@@ -203,10 +204,11 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
               <Segmented options={[...ASPECT_RATIOS]} value={presetSize ? ratio : ''} onChange={(value) => set({ size: sizeFor(value, resolution) })} className="grid-cols-5" />
             </div>}
 
-            {sizeApplicable && <div className="space-y-2">
+            {sizeApplicable && !codex && <div className="space-y-2">
               <Label className={labelClass}>清晰度</Label>
               <Segmented options={[...RESOLUTIONS]} value={presetSize ? resolution : ''} onChange={(value) => set({ size: sizeFor(ratio, value) })} className="grid-cols-3" />
             </div>}
+            {codex && <p className="text-[11px] text-muted-foreground">画面比例作为提示，由 Codex 决定最终尺寸。</p>}
 
             {gpt && <div className="space-y-2">
               <Label className={labelClass}>生成质量</Label>
@@ -219,15 +221,15 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
               <Stepper value={count} min={1} max={4} onChange={(value) => set({ count: value })} />
             </ConfigRow>}
 
-            {gpt && !gif && <ConfigRow label="背景">
+            {(gpt || codex) && !gif && <ConfigRow label="背景">
               <CompactSegmented options={['自动', '透明', '不透明']} value={state.background} onChange={(background) => set({ background })} />
             </ConfigRow>}
 
-            {(gpt || selected?.supports_gif) && <ConfigRow label="输出格式">
+            {(gpt || codex || selected?.supports_gif) && <ConfigRow label="输出格式">
               <CompactSegmented options={formats} value={format} onChange={(value) => set({ format: value, ...(value === 'GIF' ? { size: '自动' } : {}) })} />
             </ConfigRow>}
 
-            <div className="overflow-hidden rounded-lg border border-border">
+            {!codex && <div className="overflow-hidden rounded-lg border border-border">
               <div className="px-3 py-2.5 text-xs font-medium">高级配置</div>
               {gpt && <div className="flex items-center justify-between gap-3 border-t border-border px-3 py-2">
                 <span className={rowLabel}>内容审核</span>
@@ -250,7 +252,7 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
                 <span className={rowLabel}>局部预览范围</span>
                 <Stepper value={previewRange} min={1} max={9} onChange={setPreviewRange} />
               </div>
-            </div>
+            </div>}
 
             {gif && <p className="text-[11px] text-muted-foreground">建议使用自动尺寸。若上游返回静态图片，工作台会按原格式保存。</p>}
             {gif && <div className="grid grid-cols-2 gap-3">

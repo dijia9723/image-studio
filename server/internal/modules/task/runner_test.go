@@ -3,6 +3,7 @@ package task
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -17,6 +18,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"image-studio/server/internal/config"
@@ -323,5 +326,93 @@ func TestCustomImageEditing(t *testing.T) {
 				t.Fatalf("%+v, %v", task, err)
 			}
 		})
+	}
+}
+
+func TestAutomaticCodexGatewayImageEditing(t *testing.T) {
+	var photo bytes.Buffer
+	if err := png.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	imageURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(photo.Bytes())
+	const variant = "gpt-image-2.6-sunburst"
+	const key = "test-codex-gateway-key"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/images/edits" || r.Header.Get("Content-Type") != "application/json" ||
+			r.Header.Get("Authorization") != "Bearer "+key {
+			t.Error("expected a JSON edit request to the authenticated Codex gateway")
+			http.Error(w, "invalid image request", http.StatusBadRequest)
+			return
+		}
+		type imageRef struct {
+			URL string `json:"image_url"`
+		}
+		var request struct {
+			Model  string
+			Size   string
+			N      int
+			Images []imageRef
+			Mask   imageRef
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		if request.Model != variant || request.Size != "2304x4096" || request.N != 1 ||
+			len(request.Images) != 1 || request.Images[0].URL != imageURL || request.Mask.URL != imageURL {
+			t.Error("edit request did not preserve the model, parameters, input image and mask")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string][]byte{{"b64_json": photo.Bytes()}}})
+	}))
+	defer upstream.Close()
+
+	home := t.TempDir()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", home)
+	t.Setenv("IMAGE_STUDIO_CODEX_BIN", executable)
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("openai_base_url = "+strconv.Quote(upstream.URL)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"`+key+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	service, runner, _ := setup(t, config.GenerationConfig{})
+	service.models.SetCodexBaseURL("http://127.0.0.1:19723/v1")
+	provider, err := service.models.SaveProvider(ctx, 0, modelmodule.ProviderInput{Name: "Local Codex", Protocol: modelmodule.Codex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mdl, err := service.models.Save(ctx, 0, modelmodule.Input{
+		ProviderID: &provider.ID, Name: "Sunburst", RemoteModel: variant, SupportsEdit: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := service.Create(ctx, 0, mdl.ID, "edit the image", `{"size":"2304x4096","format":"png"}`, model.TaskInput{
+		Image: photo.Bytes(), MIME: "image/png", Mask: photo.Bytes(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.processNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	task, err = service.Get(ctx, task.ID)
+	if err != nil || task.Status != model.TaskSucceeded {
+		t.Fatalf("Codex gateway edit result: %+v, %v", task, err)
+	}
+	var exchange model.TaskExchange
+	if err := runner.db.Where("task_id = ?", task.ID).First(&exchange).Error; err != nil {
+		t.Fatal(err)
+	}
+	if exchange.RequestContentType != "application/json" ||
+		strings.Contains(exchange.RequestPreview, imageURL) || !strings.Contains(exchange.RequestPreview, "[图片 Base64 已省略]") {
+		t.Fatal("JSON edit diagnostics did not redact inline image data")
 	}
 }

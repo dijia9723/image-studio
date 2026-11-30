@@ -11,16 +11,86 @@ import (
 
 	"gorm.io/gorm"
 
+	"image-studio/server/internal/config"
 	"image-studio/server/internal/model"
+	"image-studio/server/internal/modules/codex"
 )
 
-var ErrProviderHasModels = errors.New("provider has models")
+var (
+	ErrProviderHasModels = errors.New("provider has models")
+	ErrCodexSync         = errors.New("codex model sync failed")
+)
 
 type ProviderInput struct {
-	Name     string  `json:"name"`
-	Protocol string  `json:"protocol"`
-	BaseURL  string  `json:"base_url"`
-	APIKey   *string `json:"api_key"`
+	Name            string  `json:"name"`
+	Protocol        string  `json:"protocol"`
+	BaseURL         string  `json:"base_url"`
+	ImageAPIBaseURL *string `json:"image_api_base_url"`
+	APIKey          *string `json:"api_key"`
+}
+
+type ModelSyncResult struct {
+	Added int `json:"added"`
+}
+
+func (s *Service) SyncProviderModels(ctx context.Context, id int64) (ModelSyncResult, error) {
+	if id < 0 {
+		return ModelSyncResult{}, ErrBuiltin
+	}
+	db := s.db.WithContext(ctx)
+	if err := s.checkCodexProvider(db, id); err != nil {
+		return ModelSyncResult{}, err
+	}
+	catalog, err := codex.ListImageModels(ctx)
+	if err != nil {
+		return ModelSyncResult{}, fmt.Errorf("%w: %s", ErrCodexSync, err)
+	}
+	var result ModelSyncResult
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := s.checkCodexProvider(tx, id); err != nil {
+			return err
+		}
+		var existing []string
+		if err := tx.Model(&model.Model{}).Where("provider_id = ?", id).Pluck("remote_model", &existing).Error; err != nil {
+			return err
+		}
+		known := make(map[string]bool, len(existing))
+		for _, name := range existing {
+			known[codex.CanonicalImageModelID(name)] = true
+		}
+		now := time.Now().Format(time.RFC3339Nano)
+		added := make([]model.Model, 0, len(catalog))
+		for _, item := range catalog {
+			if !known[item.ID] {
+				added = append(added, model.Model{
+					ProviderID: &id, Name: item.Name, RemoteModel: item.ID, SupportsEdit: true,
+					Visible: true, CreatedAt: now,
+				})
+			}
+		}
+		if len(added) > 0 {
+			if err := tx.CreateInBatches(&added, 50).Error; err != nil {
+				return err
+			}
+		}
+		result.Added = len(added)
+		return nil
+	})
+	return result, err
+}
+
+func (s *Service) checkCodexProvider(db *gorm.DB, id int64) error {
+	var provider model.Provider
+	if err := db.Select("id", "protocol").First(&provider, id).Error; err != nil {
+		return err
+	}
+	if provider.Protocol != Codex {
+		return fmt.Errorf("%w: 请选择本地 Codex 服务同步模型", ErrInvalid)
+	}
+	if s.codexBaseURL == "" {
+		return fmt.Errorf("%w: 本地服务需要 Image Studio 监听本机回环地址", ErrInvalid)
+	}
+	return nil
 }
 
 func (s *Service) ListProviders(ctx context.Context) ([]model.Provider, error) {
@@ -29,7 +99,7 @@ func (s *Service) ListProviders(ctx context.Context) ([]model.Provider, error) {
 		return nil, err
 	}
 	for i := range items {
-		items[i] = describeProvider(items[i])
+		items[i] = s.describeProvider(items[i])
 	}
 	return append(items, s.builtins...), nil
 }
@@ -51,12 +121,45 @@ func (s *Service) SaveProvider(ctx context.Context, id int64, input ProviderInpu
 		if input.APIKey != nil {
 			item.APIKey = strings.TrimSpace(*input.APIKey)
 		}
+		if id != 0 && (item.Protocol == Codex || previous.Protocol == Codex) && item.Protocol != previous.Protocol {
+			return fmt.Errorf("%w: 本地服务的类型不能修改", ErrInvalid)
+		}
+		if item.Protocol == Codex {
+			if s.codexBaseURL == "" {
+				return fmt.Errorf("%w: 本地服务需要 Image Studio 监听本机回环地址", ErrInvalid)
+			}
+			item.BaseURL = previous.BaseURL
+			if input.ImageAPIBaseURL != nil {
+				item.BaseURL = strings.TrimSpace(*input.ImageAPIBaseURL)
+			}
+			if item.BaseURL == "" {
+				item.APIKey = ""
+			} else if err := s.validateCodexImageAPI(item.BaseURL); err != nil {
+				return err
+			}
+		}
 		if err := validateProvider(item); err != nil {
 			return err
 		}
 		if id == 0 {
 			item.CreatedAt = time.Now().Format(time.RFC3339Nano)
-			return tx.Create(&item).Error
+			if item.Protocol != Codex {
+				return tx.Create(&item).Error
+			}
+			var count int64
+			if err := tx.Model(&model.Provider{}).Where("protocol = ?", Codex).Count(&count).Error; err != nil {
+				return err
+			}
+			if count != 0 {
+				return fmt.Errorf("%w: 已添加本地 Codex 服务", ErrInvalid)
+			}
+			if err := tx.Create(&item).Error; err != nil {
+				return err
+			}
+			return tx.Create(&model.Model{
+				ProviderID: &item.ID, Name: codex.ModelName, RemoteModel: codex.ModelID,
+				SupportsEdit: true, Visible: true, CreatedAt: item.CreatedAt,
+			}).Error
 		}
 		if item.Protocol != previous.Protocol || item.BaseURL != previous.BaseURL || item.APIKey != previous.APIKey {
 			models := tx.Model(&model.Model{}).Select("id").Where("provider_id = ?", id)
@@ -66,7 +169,7 @@ func (s *Service) SaveProvider(ctx context.Context, id int64, input ProviderInpu
 		}
 		return tx.Save(&item).Error
 	})
-	return describeProvider(item), err
+	return s.describeProvider(item), err
 }
 
 func (s *Service) DeleteProvider(ctx context.Context, id int64) error {
@@ -86,7 +189,7 @@ func (s *Service) DeleteProvider(ctx context.Context, id int64) error {
 }
 
 func knownProtocol(protocol string) bool {
-	return slices.Contains([]string{Compatible, GPTImage, Gemini}, protocol)
+	return slices.Contains([]string{Compatible, GPTImage, Gemini, Codex}, protocol)
 }
 
 func defaultBaseURL(protocol, raw string) string {
@@ -111,12 +214,57 @@ func describeProvider(item model.Provider) model.Provider {
 	return item
 }
 
+func (s *Service) describeProvider(item model.Provider) model.Provider {
+	if item.Protocol == Codex {
+		detectedCLI := item.BaseURL == "" && s.codexBaseURL != "" && codex.Installed()
+		if detectedCLI {
+			baseURL, key := codex.LocalImageAPI()
+			if baseURL != "" && s.validateCodexImageAPI(baseURL) == nil {
+				item.BaseURL, item.APIKey, item.ImageAPIAutomatic = baseURL, key, true
+			}
+		}
+		if item.BaseURL == "" {
+			item.Available = detectedCLI
+		} else {
+			item = describeProvider(item)
+			item.Available = item.Available && s.validateCodexImageAPI(item.BaseURL) == nil
+		}
+		item.ImageAPIBaseURL, item.BaseURL = item.BaseURL, s.codexBaseURL
+		item.Available = s.codexBaseURL != "" && item.Available
+		return item
+	}
+	return describeProvider(item)
+}
+
+func (s *Service) validateCodexImageAPI(raw string) error {
+	endpoint, err := ParseURL(raw)
+	if err != nil {
+		return err
+	}
+	local, err := url.Parse(s.codexBaseURL)
+	port := endpoint.Port()
+	if port == "" {
+		port = "80"
+		if endpoint.Scheme == "https" {
+			port = "443"
+		}
+	}
+	if err == nil && config.IsLoopbackHost(strings.TrimSuffix(endpoint.Hostname(), ".")) &&
+		port == local.Port() {
+		return fmt.Errorf("%w: GPT Image API 请填写上游地址", ErrInvalid)
+	}
+	return nil
+}
+
 func validateProvider(item model.Provider) error {
 	if item.Name == "" {
 		return fmt.Errorf("%w: 请填写服务商名称", ErrInvalid)
 	}
 	if !knownProtocol(item.Protocol) {
 		return fmt.Errorf("%w: 请选择支持的接口协议", ErrInvalid)
+	}
+	if item.Protocol == Codex {
+		return nil
 	}
 	_, err := ParseURL(item.BaseURL)
 	return err

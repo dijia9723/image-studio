@@ -84,6 +84,13 @@ func (h *Handler) DeleteProvider(c *gin.Context) {
 	}
 }
 
+func (h *Handler) SyncProviderModels(c *gin.Context) {
+	if id, ok := configurationID(c, false); ok {
+		result, err := h.service.SyncProviderModels(c.Request.Context(), id)
+		modelResponse(c, result, err)
+	}
+}
+
 func configurationID(c *gin.Context, allowCreate bool) (int64, bool) {
 	raw := c.Param("id")
 	if allowCreate && raw == "" {
@@ -109,6 +116,8 @@ func modelResponse(c *gin.Context, data any, err error) {
 		response.FailWithMessage(c, errcode.InvalidParam, "请先结束或取消相关模型的任务")
 	case errors.Is(err, ErrProviderHasModels):
 		response.FailWithMessage(c, errcode.InvalidParam, "请先迁移或删除该服务商下的模型")
+	case errors.Is(err, ErrCodexSync):
+		response.FailWithMessage(c, errcode.Internal, strings.TrimPrefix(err.Error(), ErrCodexSync.Error()+": "))
 	case errors.Is(err, ErrInvalid):
 		response.FailWithMessage(c, errcode.InvalidParam, strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
 	default:

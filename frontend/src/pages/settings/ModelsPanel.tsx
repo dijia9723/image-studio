@@ -18,11 +18,13 @@ const protocols = {
   'gpt-image': { name: 'OpenAI GPT Image', model: 'gpt-image-2.6-flare', url: 'https://api.openai.com/v1' },
   openai: { name: 'OpenAI 兼容接口', model: '上游模型 ID', url: 'http://127.0.0.1:8000/v1' },
   gemini: { name: 'Gemini · Nano Banana', model: 'gemini-3.1-flash-image', url: 'https://generativelanguage.googleapis.com/v1beta' },
+  codex: { name: '本地 Codex', model: 'gpt-image-2', url: '' },
 }
 
 const panelClass = 'gap-4 p-4'
 const fieldLabel = 'text-[11px] font-normal text-muted-foreground'
 const blankProvider: ProviderInput = { name: '', protocol: 'gpt-image', base_url: '' }
+const localProvider: ProviderInput = { name: '本地 Codex', protocol: 'codex', base_url: '', image_api_base_url: '' }
 
 type PendingDelete =
   | { kind: 'provider'; provider: ProviderConfig }
@@ -47,11 +49,17 @@ export default function ModelsPanel() {
   const [modelForm, setModelForm] = useState<ModelInput | null>(null)
   const [modelEditId, setModelEditId] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
+  const [syncingModels, setSyncingModels] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
   const selected = providers.find((item) => item.id === selectedId) ?? providers[0]
   const editedProvider = providers.find((item) => item.id === providerEditId)
+  const hasSavedKey = editedProvider?.has_api_key && !editedProvider.image_api_automatic
   const modelProvider = providers.find((item) => item.id === modelForm?.provider_id)
   const related = models.filter((item) => item.provider_id === selected?.id)
+  const localForm = providerForm?.protocol === 'codex'
+  const selectedLocal = selected?.protocol === 'codex'
+  const editingLocalModel = modelProvider?.protocol === 'codex'
+  const editingNativeModel = editingLocalModel && !modelProvider.image_api_base_url
 
   useEffect(() => {
     let current = true
@@ -63,17 +71,23 @@ export default function ModelsPanel() {
     return () => { current = false }
   }, [refreshModels])
 
-  function editProvider(item?: ProviderConfig) {
+  function editProvider(item?: ProviderConfig, local = false) {
     setProviderEditId(item?.id ?? null)
-    setProviderForm(item ? { name: item.name, protocol: item.protocol, base_url: item.base_url } : blankProvider)
+    setProviderForm(item ? {
+      name: item.name, protocol: item.protocol, base_url: item.base_url,
+      image_api_base_url: item.protocol === 'codex' ? (item.image_api_automatic ? '' : item.image_api_base_url ?? '') : undefined,
+    } : local ? localProvider : blankProvider)
     setClearKey(false)
     setModelForm(null)
   }
 
   function editModel(provider: ProviderConfig, item?: ModelConfig) {
+    const defaultLocal = provider.protocol === 'codex' &&
+      !models.some((model) => model.provider_id === provider.id && model.remote_model === protocols.codex.model)
     setModelEditId(item?.id ?? null)
     setModelForm({
-      provider_id: provider.id, name: item?.name ?? '', remote_model: item?.remote_model ?? '',
+      provider_id: provider.id, name: item?.name ?? (defaultLocal ? 'GPT Image 2' : ''),
+      remote_model: item?.remote_model ?? (defaultLocal ? protocols.codex.model : ''),
       params: item?.params ?? '', supports_edit: item?.supports_edit ?? provider.protocol !== 'openai',
       supports_gif: item?.supports_gif ?? false,
     })
@@ -96,9 +110,13 @@ export default function ModelsPanel() {
       setProviders((items) => providerEditId === null ? [item, ...items] : items.map((p) => p.id === item.id ? item : p))
       setSelectedId(item.id)
       setProviderForm(null)
-      if (providerEditId === null) editModel(item)
+      if (providerEditId === null && item.protocol !== 'codex') editModel(item)
       toast.success('服务商已保存')
       await refreshModels()
+      if (providerEditId === null && item.protocol === 'codex') {
+        const model = useStudioStore.getState().models.find((model) => model.provider_id === item.id && model.available)
+        if (model) update({ modelId: model.id })
+      }
     })
   }
 
@@ -107,6 +125,19 @@ export default function ModelsPanel() {
       await endpoints.models.setVisibility(item.id, visible)
       await refreshModels()
       toast.success(visible ? '模型已显示' : '模型已隐藏')
+    })
+  }
+
+  function syncModels(provider: ProviderConfig) {
+    void perform(async () => {
+      setSyncingModels(true)
+      try {
+        const { added } = await endpoints.providers.syncModels(provider.id)
+        await refreshModels()
+        toast.success(added ? `同步完成，新增 ${added} 个模型` : '同步完成，暂无新增模型')
+      } finally {
+        setSyncingModels(false)
+      }
     })
   }
 
@@ -127,7 +158,7 @@ export default function ModelsPanel() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-base font-semibold">服务商与模型</h2>
-          <p className="mt-1 text-xs text-muted-foreground">同一个服务商下的模型共用接口地址和密钥。</p>
+          <p className="mt-1 text-xs text-muted-foreground">连接 API 服务商，或使用本机 Codex 生图。</p>
         </div>
         <Link to="/create" className="text-xs text-primary">返回工作台</Link>
       </div>
@@ -137,6 +168,11 @@ export default function ModelsPanel() {
             <h3 className="text-xs font-semibold">服务商</h3>
             <Button type="button" size="sm" className="text-xs" disabled={busy} onClick={() => editProvider()}>添加服务商</Button>
           </div>
+          {!providers.some((item) => item.protocol === 'codex') && (
+            <Button type="button" variant="outline" size="sm" className="text-xs" disabled={busy} onClick={() => editProvider(undefined, true)}>
+              添加本地服务
+            </Button>
+          )}
           <div className="grid gap-2">
             {providers.map((item) => {
               const active = item.id === selected?.id && !providerForm
@@ -145,7 +181,7 @@ export default function ModelsPanel() {
                   onClick={() => { setSelectedId(item.id); setProviderForm(null); setModelForm(null) }}
                   className={cn('h-auto w-full flex-col items-start justify-start gap-0 p-2.5 text-left whitespace-normal', active && 'border-primary bg-primary/10')}>
                   <span className="block truncate text-xs font-medium">{item.name}</span>
-                  <span className="mt-1 block truncate text-[11px] font-normal text-muted-foreground">{models.filter((model) => model.provider_id === item.id).length} 个模型 · {item.builtin ? '内置' : (item.available ? '已配置' : '待配置')}</span>
+                  <span className="mt-1 block truncate text-[11px] font-normal text-muted-foreground">{models.filter((model) => model.provider_id === item.id).length} 个模型 · {item.builtin ? '内置' : item.protocol === 'codex' && item.available && !item.image_api_base_url ? '已检测到 CLI' : item.available ? '已配置' : '待配置'}</span>
                 </Button>
               )
             })}
@@ -156,35 +192,45 @@ export default function ModelsPanel() {
           {providerForm ? (
             <Card className={panelClass}>
               <form className="space-y-4" onSubmit={(e) => saveProvider(e, providerForm)}>
-                <h3 className="text-sm font-medium">{editedProvider ? '编辑服务商' : '添加服务商'}</h3>
+                <h3 className="text-sm font-medium">{editedProvider ? '编辑服务商' : localForm ? '添加本地服务' : '添加服务商'}</h3>
                 <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
                   <FormField label="服务商名称">
                     <Input required value={providerForm.name} onChange={(e) => setProviderForm({ ...providerForm, name: e.target.value })} className="h-9 text-xs" />
                   </FormField>
-                  <FormField label="接口协议">
-                    <Select value={providerForm.protocol} onValueChange={(protocol) => setProviderForm({ ...providerForm, protocol: protocol as ProviderInput['protocol'], base_url: '' })}>
-                      <SelectTrigger className="h-9 w-full text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Object.entries(protocols).map(([key, item]) => <SelectItem key={key} value={key} className="text-xs">{item.name}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
+                  {localForm ? (
+                    <FormField label="本地服务">
+                      <Input value="Codex CLI" readOnly className="h-9 text-xs" />
+                    </FormField>
+                  ) : (
+                    <FormField label="接口协议">
+                      <Select value={providerForm.protocol} onValueChange={(protocol) => setProviderForm({ ...providerForm, protocol: protocol as ProviderInput['protocol'], base_url: '' })}>
+                        <SelectTrigger className="h-9 w-full text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {Object.entries(protocols).filter(([key]) => key !== 'codex').map(([key, item]) => <SelectItem key={key} value={key} className="text-xs">{item.name}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </FormField>
+                  )}
+                  <FormField label={localForm ? 'GPT Image API Base URL（可选）' : 'Base URL'} className="sm:col-span-2">
+                    <Input aria-label={localForm ? 'GPT Image API Base URL' : 'Base URL'} required={providerForm.protocol === 'openai'} type="url"
+                      value={localForm ? providerForm.image_api_base_url ?? '' : providerForm.base_url}
+                      onChange={(e) => setProviderForm({ ...providerForm, [localForm ? 'image_api_base_url' : 'base_url']: e.target.value })}
+                      placeholder={localForm ? protocols['gpt-image'].url : protocols[providerForm.protocol].url} className="h-9 text-xs" />
+                    {localForm && <p className="text-xs text-muted-foreground">留空自动复用本机 Codex 已配置的 API 网关。也可填写支持所选模型的上游图像接口。</p>}
                   </FormField>
-                  <FormField label="Base URL" className="sm:col-span-2">
-                    <Input required={providerForm.protocol === 'openai'} type="url" value={providerForm.base_url} onChange={(e) => setProviderForm({ ...providerForm, base_url: e.target.value })} placeholder={protocols[providerForm.protocol]?.url} className="h-9 text-xs" />
-                  </FormField>
-                  <FormField label="API Key" className="sm:col-span-2">
-                    <Input type="password" autoComplete="new-password" value={providerForm.api_key ?? ''} disabled={clearKey} onChange={(e) => setProviderForm({ ...providerForm, api_key: e.target.value })} placeholder={editedProvider?.has_api_key ? '已保存，留空保留原密钥' : '本地无鉴权网关可留空'} className="h-9 text-xs" />
-                  </FormField>
-                  {editedProvider?.has_api_key && (
+                  {(!localForm || providerForm.image_api_base_url?.trim()) && <FormField label="API Key" className="sm:col-span-2">
+                    <Input aria-label="API Key" type="password" autoComplete="new-password" value={providerForm.api_key ?? ''} disabled={clearKey} onChange={(e) => setProviderForm({ ...providerForm, api_key: e.target.value })} placeholder={hasSavedKey ? '已保存，留空保留原密钥' : '本地无鉴权网关可留空'} className="h-9 text-xs" />
+                  </FormField>}
+                  {hasSavedKey && (!localForm || providerForm.image_api_base_url?.trim()) && (
                     <div className="flex items-center gap-2 sm:col-span-2">
                       <Checkbox id="clear-key" checked={clearKey} onCheckedChange={(checked) => setClearKey(checked === true)} />
                       <Label htmlFor="clear-key" className="text-xs font-normal">清除已保存密钥</Label>
                     </div>
                   )}
                 </fieldset>
-                {editedProvider && <p className="text-xs text-muted-foreground">连接配置生效后，该服务商下的模型会使用新的地址或密钥。</p>}
+                {editedProvider && !localForm && <p className="text-xs text-muted-foreground">连接配置生效后，该服务商下的模型会使用新的地址或密钥。</p>}
                 <div className="flex gap-2">
                   <Button size="sm" className="text-xs" disabled={busy}>保存服务商</Button>
                   <Button type="button" variant="outline" size="sm" className="text-xs" disabled={busy} onClick={() => setProviderForm(null)}>取消</Button>
@@ -196,10 +242,17 @@ export default function ModelsPanel() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h3 className="break-words text-sm font-medium">{selected.name}</h3>
-                  <p className="mt-1 break-all text-xs text-muted-foreground">{protocols[selected.protocol]?.name ?? selected.protocol} · {selected.base_url || '待配置 Base URL'}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">{selected.builtin ? '由服务配置管理 · GIF 需要上游预览权限' : '0 工作台积分 · 上游独立计费'}</p>
+                  {selectedLocal ? (
+                    <p className="mt-1 break-all text-xs text-muted-foreground">{selected.base_url ? <code className="select-text">POST {selected.base_url}/images/generations</code> : '需要监听本机回环地址'}</p>
+                  ) : (
+                    <p className="mt-1 break-all text-xs text-muted-foreground">{protocols[selected.protocol]?.name ?? selected.protocol} · {selected.base_url || '待配置 Base URL'}</p>
+                  )}
+                  <p className="mt-1 text-xs text-muted-foreground">{selected.builtin ? '由服务配置管理 · GIF 需要上游预览权限' : selectedLocal && !selected.image_api_base_url ? '0 工作台积分 · 使用本机 Codex 的额度或计费方式' : '0 工作台积分 · 上游独立计费'}</p>
+                  {selectedLocal && selected.image_api_base_url && <p className="mt-1 break-all text-xs text-muted-foreground">{selected.image_api_automatic ? '复用本机 Codex 网关' : '上游 GPT Image API'} · {selected.image_api_base_url}</p>}
+                  {selectedLocal && selected.base_url && !selected.available && <p className="mt-1 text-xs text-muted-foreground">{selected.image_api_base_url ? '请检查 GPT Image API 地址和凭证。' : '未检测到 Codex CLI。请安装并登录 Codex，然后重新打开 Image Studio。'}</p>}
                 </div>
                 {!selected.builtin && <div className="flex flex-wrap gap-2">
+                  {selectedLocal && <Button type="button" variant="outline" size="sm" className="text-xs" disabled={busy} onClick={() => syncModels(selected)}>{syncingModels ? '同步中…' : '同步模型'}</Button>}
                   <Button variant="outline" size="sm" className="text-xs" disabled={busy} onClick={() => editProvider(selected)}>编辑服务商</Button>
                   {related.length === 0 && <Button variant="outline" size="sm" className="text-xs text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={busy} onClick={() => setPendingDelete({ kind: 'provider', provider: selected })}>删除服务商</Button>}
                   <Button size="sm" className="text-xs" disabled={busy} onClick={() => editModel(selected)}>添加模型</Button>
@@ -213,6 +266,7 @@ export default function ModelsPanel() {
                     <div className="min-w-0">
                       <p className="break-words text-xs font-medium">{item.name}{item.visible === false && <span className="ml-2 text-[10px] font-normal text-muted-foreground">已隐藏</span>}</p>
                       <p className="mt-1 break-all text-[11px] text-muted-foreground">{item.remote_model} · {item.credit_cost} 积分/张{item.supports_edit ? ' · 可编辑' : ''}{item.supports_gif ? ' · GIF' : ''}</p>
+                      {selectedLocal && !selected.image_api_base_url && item.remote_model !== protocols.codex.model && <p className="mt-1 text-[11px] text-muted-foreground">配置支持此型号的 GPT Image API 后可在工作台使用</p>}
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
                       <div className="flex items-center gap-1.5">
@@ -244,30 +298,31 @@ export default function ModelsPanel() {
                     const gemini = next.protocol === 'gemini'
                     setModelForm({ ...modelForm, provider_id: next.id, supports_edit: gemini || modelForm.supports_edit, supports_gif: !gemini && modelForm.supports_gif })
                   }}>
-                    <SelectTrigger className="h-9 w-full text-xs">
+                    <SelectTrigger className="h-9 w-full text-xs" aria-label="所属服务商">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {providers.filter((item) => !item.builtin).map((item) => <SelectItem key={item.id} value={String(item.id)} className="text-xs">{item.name}</SelectItem>)}
+                      {providers.filter((item) => !item.builtin && (item.protocol !== 'codex' || item.id === modelProvider.id)).map((item) => <SelectItem key={item.id} value={String(item.id)} className="text-xs">{item.name}</SelectItem>)}
                     </SelectContent>
                   </Select>
                 </FormField>
-                <FormField label="上游模型 ID" className="sm:col-span-2">
-                  <Input required value={modelForm.remote_model} onChange={(e) => setModelForm({ ...modelForm, remote_model: e.target.value })} placeholder={protocols[modelProvider.protocol]?.model ?? '上游模型 ID'} className="h-9 text-xs" />
+                <FormField label={editingLocalModel ? '图像模型 ID' : '上游模型 ID'} className="sm:col-span-2">
+                  <Input required aria-label={editingLocalModel ? '图像模型 ID' : '上游模型 ID'} value={modelForm.remote_model} onChange={(e) => setModelForm({ ...modelForm, remote_model: e.target.value })} placeholder={protocols[modelProvider.protocol]?.model ?? '上游模型 ID'} className="h-9 text-xs" />
+                  {editingLocalModel && <p className="text-xs text-muted-foreground">填写以 gpt-image- 开头的模型 ID。</p>}
                 </FormField>
                 {modelProvider.protocol !== 'gemini' && <div className="flex flex-wrap gap-4 sm:col-span-2">
                   <div className="flex items-center gap-2">
                     <Checkbox id="supports-edit" checked={modelForm.supports_edit} onCheckedChange={(checked) => setModelForm({ ...modelForm, supports_edit: checked === true })} />
                     <Label htmlFor="supports-edit" className="text-xs font-normal">启用图片编辑</Label>
                   </div>
-                  <div className="flex items-center gap-2">
+                  {!editingNativeModel && <div className="flex items-center gap-2">
                     <Checkbox id="supports-gif" checked={modelForm.supports_gif} onCheckedChange={(checked) => setModelForm({ ...modelForm, supports_gif: checked === true })} />
                     <Label htmlFor="supports-gif" className="text-xs font-normal">启用 GIF 输出</Label>
-                  </div>
+                  </div>}
                 </div>}
-                <FormField label="模型默认参数（JSON）" className="sm:col-span-2">
+                {!editingNativeModel && <FormField label="模型默认参数（JSON）" className="sm:col-span-2">
                   <Textarea aria-label="模型默认参数（JSON）" value={modelForm.params} onChange={(e) => setModelForm({ ...modelForm, params: e.target.value })} placeholder={modelProvider.protocol === 'gemini' ? '{"generationConfig":{"imageConfig":{"aspectRatio":"1:1"}}}' : '{}'} rows={3} spellCheck={false} className="font-mono text-xs" />
-                </FormField>
+                </FormField>}
               </fieldset>
               <div className="flex gap-2">
                 <Button size="sm" className="text-xs" disabled={busy}>保存模型</Button>

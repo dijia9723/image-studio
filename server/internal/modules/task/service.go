@@ -131,6 +131,9 @@ func (s *Service) createTx(tx *gorm.DB, projectID, modelID int64, prompt, raw st
 		return item, err
 	}
 	if !mdl.Available {
+		if mdl.Provider == modelmodule.Codex {
+			return item, invalid("本地 Codex 服务不可用，请在模型管理检查配置")
+		}
 		return item, invalid("请先在模型管理配置可用的 Base URL 与凭证")
 	}
 	p, err := parseParams(raw, mdl, input)

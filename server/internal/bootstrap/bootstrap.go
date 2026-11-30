@@ -50,6 +50,7 @@ func NewWithConfig(cfg config.Config) (*App, error) {
 		return nil, err
 	}
 	models := modelmodule.NewService(db, cfg.Generation)
+	models.SetCodexBaseURL(cfg.LocalCodexBaseURL())
 	tasks := task.NewService(db, models)
 	initialize := func() error {
 		if err := model.Migrate(db); err != nil {
@@ -70,8 +71,8 @@ func NewWithConfig(cfg config.Config) (*App, error) {
 		return nil, err
 	}
 
-	handler := router.New(router.Deps{DB: db, Logger: log, Config: cfg, Models: models, Tasks: tasks})
 	runner := task.NewRunner(db, cfg.Storage.Images, models, log, cfg.Generation.UpstreamTimeout)
+	handler := router.New(router.Deps{DB: db, Logger: log, Config: cfg, Models: models, Tasks: tasks, Runner: runner})
 	return &App{Config: cfg, DB: db, Logger: log, handler: handler, runner: runner}, nil
 }
 
@@ -104,6 +105,7 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 		Addr:              a.Config.Addr(),
 		Handler:           a.handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 
 	go func() {

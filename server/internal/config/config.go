@@ -149,3 +149,14 @@ func (c Config) Addr() string {
 	}
 	return net.JoinHostPort(c.Server.Host, strconv.Itoa(port))
 }
+
+func (c Config) LocalCodexBaseURL() string {
+	if !IsLoopbackHost(c.Server.Host) {
+		return ""
+	}
+	return "http://" + c.Addr() + "/v1"
+}
+
+func IsLoopbackHost(host string) bool {
+	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+}

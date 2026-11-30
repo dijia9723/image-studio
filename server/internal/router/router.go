@@ -26,6 +26,7 @@ type Deps struct {
 	Config config.Config
 	Models *modelmodule.Service
 	Tasks  *task.Service
+	Runner *task.Runner
 }
 
 // New 注册中间件与全部业务模块路由。
@@ -50,6 +51,9 @@ func New(deps Deps) *gin.Engine {
 	creditModule.Register(api)
 	deps.Models.Register(api)
 	deps.Tasks.Register(api, deps.Config.Storage.Images)
+	if deps.Config.LocalCodexBaseURL() != "" {
+		deps.Runner.RegisterCodexAPI(engine.Group("/v1"))
+	}
 	image.New(deps.DB, deps.Config.Storage.Images).Register(api)
 	order.New(deps.DB).Register(api)
 	project.New(deps.DB).Register(api)

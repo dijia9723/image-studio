@@ -252,14 +252,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({ submitting: true, error: '' })
     try {
       const gpt = model.provider === 'gpt-image'
+      const codex = model.provider === 'codex'
       const advanced = gpt && /^gpt-image-2\.[56]-/.test(model.remote_model)
       const gif = state.format === 'GIF' && model.supports_gif
-      const format = gif ? 'gif' : state.format === 'Base64' ? 'base64' : gpt ? (state.format === 'GIF' ? 'png' : state.format.toLowerCase()) : undefined
+      const format = gif ? 'gif' : state.format === 'Base64' ? 'base64' : codex ? 'png' : gpt ? (state.format === 'GIF' ? 'png' : state.format.toLowerCase()) : undefined
       const params = JSON.stringify({
         count: model.provider === 'gemini' ? 1 : state.count,
         size: state.size,
         quality: gpt ? (!advanced && ['xhigh', 'max'].includes(state.quality) ? '自动' : state.quality) : undefined,
-        background: gpt && !gif ? state.background : undefined,
+        background: (gpt || codex) && !gif ? state.background : undefined,
         format,
         compression: format === 'jpeg' || format === 'webp' ? state.compression : undefined,
         moderation: gpt ? state.moderation : undefined,
@@ -268,7 +269,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         frame_duration_ms: gif ? state.frameDuration : undefined,
       })
       const editing = state.mode === 'edit'
-      const includeMask = editing && !gif && model.provider !== 'gemini'
+      const includeMask = editing && !gif && model.provider !== 'gemini' && !codex
       const body = { model_id: model.id, prompt: state.prompt.trim(), params, project_id: state.projectId }
       const batch = editing && state.batchInputs.length > 1
       const tasks = batch

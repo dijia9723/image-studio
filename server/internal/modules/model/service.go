@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,12 +13,14 @@ import (
 
 	"image-studio/server/internal/config"
 	"image-studio/server/internal/model"
+	"image-studio/server/internal/modules/codex"
 )
 
 const (
 	Compatible = "openai"
 	GPTImage   = "gpt-image"
 	Gemini     = "gemini"
+	Codex      = "codex"
 )
 
 var (
@@ -27,9 +30,10 @@ var (
 )
 
 type Service struct {
-	db       *gorm.DB
-	builtins []model.Provider
-	presets  []model.Model
+	db           *gorm.DB
+	builtins     []model.Provider
+	presets      []model.Model
+	codexBaseURL string
 }
 
 func NewService(db *gorm.DB, cfg config.GenerationConfig) *Service {
@@ -46,9 +50,27 @@ func NewService(db *gorm.DB, cfg config.GenerationConfig) *Service {
 		presets[i].Connection = &provider
 		presets[i].SupportsEdit, presets[i].SupportsGIF = true, true
 		presets[i].CreditCost = max(1, cfg.CostPerImage)
-		presets[i] = describeModel(presets[i])
 	}
-	return &Service{db: db, builtins: []model.Provider{provider}, presets: presets}
+	s := &Service{db: db, builtins: []model.Provider{provider}, presets: presets}
+	for i := range s.presets {
+		s.presets[i] = s.describeModel(s.presets[i])
+	}
+	return s
+}
+
+func (s *Service) SetCodexBaseURL(baseURL string) {
+	s.codexBaseURL = baseURL
+}
+
+func (s *Service) VisibleCodexImageModels(ctx context.Context) ([]model.Model, error) {
+	items := make([]model.Model, 0)
+	providers := s.db.Model(&model.Provider{}).Select("id").Where("protocol = ?", Codex)
+	if err := s.db.WithContext(ctx).Preload("Connection").
+		Where("visible = ? AND provider_id IN (?)", true, providers).
+		Order("id").Find(&items).Error; err != nil {
+		return nil, err
+	}
+	return s.describeModels(items), nil
 }
 
 type Input struct {
@@ -68,9 +90,6 @@ func (s *Service) List(ctx context.Context) ([]model.Model, error) {
 	if err := s.db.WithContext(ctx).Preload("Connection").Order("id DESC").Find(&items).Error; err != nil {
 		return nil, err
 	}
-	for i := range items {
-		items[i] = describeModel(items[i])
-	}
 	presets := make([]model.Model, len(s.presets))
 	copy(presets, s.presets)
 	hidden, err := s.hiddenBuiltins(ctx)
@@ -80,7 +99,16 @@ func (s *Service) List(ctx context.Context) ([]model.Model, error) {
 	for i := range presets {
 		presets[i].Visible = !hidden[presets[i].ID]
 	}
-	return append(items, presets...), nil
+	return append(s.describeModels(items), presets...), nil
+}
+
+func (s *Service) describeModels(items []model.Model) []model.Model {
+	for i := range items {
+		items[i] = s.describeModel(items[i])
+	}
+	return slices.DeleteFunc(items, func(item model.Model) bool {
+		return item.Connection != nil && item.Connection.Protocol == Codex && !codex.IsImageModelID(item.RemoteModel)
+	})
 }
 
 func (s *Service) hiddenBuiltins(ctx context.Context) (map[int64]bool, error) {
@@ -108,14 +136,14 @@ func (s *Service) Get(db *gorm.DB, id int64) (model.Model, error) {
 	}
 	var item model.Model
 	err := db.Preload("Connection").First(&item, id).Error
-	return describeModel(item), err
+	return s.describeModel(item), err
 }
 
-func describeModel(item model.Model) model.Model {
+func (s *Service) describeModel(item model.Model) model.Model {
 	if item.Connection == nil {
 		return item
 	}
-	provider := describeProvider(*item.Connection)
+	provider := s.describeProvider(*item.Connection)
 	item.ProviderName = provider.Name
 	item.Provider = provider.Protocol
 	item.BaseURL = provider.BaseURL
@@ -125,6 +153,21 @@ func describeModel(item model.Model) model.Model {
 	item.Available = provider.Available && item.RemoteModel != ""
 	if item.Provider == Gemini {
 		item.SupportsEdit, item.SupportsGIF = true, false
+	}
+	if item.Provider == Codex {
+		if item.RemoteModel == codex.LegacyModelID && item.Name == "Codex 生图" {
+			item.Name = codex.ModelName
+		}
+		item.RemoteModel = codex.CanonicalImageModelID(item.RemoteModel)
+		if provider.ImageAPIBaseURL != "" {
+			item.Provider, item.BaseURL = GPTImage, provider.ImageAPIBaseURL
+			item.Available = provider.Available && codex.IsImageModelID(item.RemoteModel)
+			item.JSONImageEdits = provider.ImageAPIAutomatic
+		} else {
+			item.Available = provider.Available && item.RemoteModel == codex.ModelID
+			item.Params = ""
+			item.SupportsGIF = false
+		}
 	}
 	return item
 }
@@ -160,6 +203,31 @@ func (s *Service) Save(ctx context.Context, id int64, input Input) (model.Model,
 			return fmt.Errorf("%w: 请填写显示名称和上游模型 ID", ErrInvalid)
 		}
 		delete(extras, "model")
+		provider, err := resolveProvider(tx, item, input)
+		if err != nil {
+			return err
+		}
+		if provider.Protocol == Codex {
+			item.RemoteModel = codex.CanonicalImageModelID(item.RemoteModel)
+			delete(extras, "session_model")
+			if !codex.IsImageModelID(item.RemoteModel) {
+				return fmt.Errorf("%w: 请输入以 gpt-image- 开头的有效图像模型 ID", ErrInvalid)
+			}
+			if (len(extras) != 0 || item.SupportsGIF) && s.describeProvider(provider).ImageAPIBaseURL == "" {
+				return fmt.Errorf("%w: 配置 GPT Image API 后可设置扩展参数和 GIF", ErrInvalid)
+			}
+			modelIDs := []string{item.RemoteModel}
+			if item.RemoteModel == codex.ModelID {
+				modelIDs = append(modelIDs, codex.LegacyModelID)
+			}
+			var count int64
+			if err := tx.Model(&model.Model{}).Where("provider_id = ? AND id <> ? AND remote_model IN ?", provider.ID, id, modelIDs).Count(&count).Error; err != nil {
+				return err
+			}
+			if count != 0 {
+				return fmt.Errorf("%w: 该服务商已配置此图像模型 ID", ErrInvalid)
+			}
+		}
 		item.Params = ""
 		if len(extras) > 0 {
 			encoded, err := json.Marshal(extras)
@@ -167,10 +235,6 @@ func (s *Service) Save(ctx context.Context, id int64, input Input) (model.Model,
 				return err
 			}
 			item.Params = string(encoded)
-		}
-		provider, err := resolveProvider(tx, item, input)
-		if err != nil {
-			return err
 		}
 		item.ProviderID, item.Connection = &provider.ID, &provider
 		if id == 0 {
@@ -180,7 +244,7 @@ func (s *Service) Save(ctx context.Context, id int64, input Input) (model.Model,
 		}
 		return tx.Omit("Connection").Save(&item).Error
 	})
-	return describeModel(item), err
+	return s.describeModel(item), err
 }
 
 func resolveProvider(tx *gorm.DB, item model.Model, input Input) (model.Provider, error) {
@@ -203,6 +267,9 @@ func resolveProvider(tx *gorm.DB, item model.Model, input Input) (model.Provider
 	}
 	// 兼容旧客户端。旧接口修改连接时，模型改用匹配的服务商。
 	protocol := strings.TrimSpace(input.Provider)
+	if protocol == Codex {
+		return provider, fmt.Errorf("%w: 请先在模型管理添加本地 Codex 服务", ErrInvalid)
+	}
 	key := ""
 	if input.APIKey != nil {
 		key = strings.TrimSpace(*input.APIKey)
@@ -259,7 +326,7 @@ func (s *Service) SetVisible(ctx context.Context, id int64, visible bool) (model
 		item.Visible = visible
 		return nil
 	})
-	return describeModel(item), err
+	return s.describeModel(item), err
 }
 
 func (s *Service) Delete(ctx context.Context, id int64) error {
