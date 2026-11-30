@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import ExportDialog from '@/components/ExportDialog'
 import Icon from '@/components/Icon'
+import LoadingImage from '@/components/LoadingImage'
 import { PageShell, Search } from '@/components/PageShell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -152,7 +153,7 @@ export default function HistoryPage() {
             return <article key={task.id} className="grid min-w-0 gap-3 p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-start">
               <div className="flex min-w-0 gap-3">
                 <span className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-md bg-secondary text-muted-foreground">
-                  {task.image_id ? <img src={imageFileUrl(task.image_id)} loading="lazy" alt="" className="size-full object-cover" /> : <Icon name={imported ? 'upload' : 'clock'} size={18} />}
+                  {task.image_id ? <LoadingImage src={imageFileUrl(task.image_id)} loading="lazy" alt="" className="size-full" imageClassName="size-full object-cover" /> : <Icon name={imported ? 'upload' : 'clock'} size={18} />}
                 </span>
                 <div className="min-w-0 space-y-1">
                   <p className="truncate text-xs font-medium" title={title}>{title}</p>

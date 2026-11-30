@@ -67,11 +67,14 @@ type StudioState = ComposerDraft & {
   init: () => Promise<void>
   refresh: () => Promise<void>
   refreshModels: () => Promise<void>
+  createProject: (name: string) => Promise<ProjectRecord>
   refreshProjects: () => Promise<void>
+  removeImage: (id: number) => Promise<void>
   generate: () => Promise<void>
 }
 
 let refreshSequence = 0
+let projectRefreshSequence = 0
 
 function defaultDraft(): ComposerDraft {
   return {
@@ -224,15 +227,35 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
     if (seq === refreshSequence) set({ tasks, balance: account.balance })
   },
+  createProject: async (name) => {
+    const project = await endpoints.projects.create({ name })
+    set((state) => ({ projects: [project, ...state.projects.filter(({ id }) => id !== project.id)] }))
+    get().setProject(project.id)
+    void get().refreshProjects().catch(() => undefined)
+    return project
+  },
   refreshProjects: async () => {
+    const sequence = ++projectRefreshSequence
     let projects = await endpoints.projects.list()
+    if (sequence !== projectRefreshSequence) return
     if (projects.length === 0) {
       projects = [await endpoints.projects.create({ name: '默认项目' })]
     }
+    if (sequence !== projectRefreshSequence) return
     set((state) => ({
       projects,
       projectId: projects.some((item) => item.id === state.projectId) ? state.projectId : projects[0].id,
     }))
+  },
+  removeImage: async (id) => {
+    await endpoints.images.remove(id)
+    set((state) => ({ tasks: state.tasks.map((task) => {
+      if (task.image_id !== id && !task.image_ids.includes(id)) return task
+      const imageIds = task.image_ids.filter((imageId) => imageId !== id)
+      return { ...task, image_ids: imageIds, image_id: task.image_id === id ? imageIds[0] ?? null : task.image_id }
+    }) }))
+    void get().refresh().catch(() => undefined)
+    void get().refreshProjects().catch(() => undefined)
   },
   refreshModels: async () => {
     const models = await endpoints.models.list()

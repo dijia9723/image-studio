@@ -6,8 +6,9 @@ import { cn } from '@/lib/utils'
 
 const Dialog = DialogPrimitive.Root
 
-function DialogContent({ className, children, closeLabel = '关闭', ...props }: ComponentProps<typeof DialogPrimitive.Content> & {
+function DialogContent({ className, children, closeLabel = '关闭', closeDisabled, ...props }: ComponentProps<typeof DialogPrimitive.Content> & {
   closeLabel?: string
+  closeDisabled?: boolean
 }) {
   return (
     <DialogPrimitive.Portal>
@@ -22,7 +23,7 @@ function DialogContent({ className, children, closeLabel = '关闭', ...props }:
       >
         {children}
         <DialogPrimitive.Close asChild>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label={closeLabel} className="absolute top-3 right-3">
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={closeLabel} disabled={closeDisabled} className="absolute top-3 right-3">
             <X />
           </Button>
         </DialogPrimitive.Close>

@@ -1,4 +1,5 @@
 import { useRef, useState, type PointerEvent } from 'react'
+import LoadingImage from '@/components/LoadingImage'
 import { Button } from '@/components/ui/button'
 import { useStudioStore } from '@/store/useStudioStore'
 
@@ -86,13 +87,15 @@ export default function MaskCanvas({ src, enableMask }: { src: string; enableMas
   return (
     <div className="mx-auto flex w-fit max-w-full flex-col items-center gap-3">
       <div className="relative">
-        <img src={src} alt="待编辑图片" draggable={false} className="block max-h-[55vh] max-w-full rounded-lg object-contain"
+        <LoadingImage src={src} alt="待编辑图片" draggable={false}
+          className="peer rounded-lg data-[image-state=loading]:aspect-square data-[image-state=loading]:w-[min(56vw,24rem)] data-[image-state=failed]:h-32 data-[image-state=failed]:w-48"
+          imageClassName="max-h-[55vh] max-w-full object-contain"
           onLoad={(event) => { void loadOverlay(event.currentTarget) }} />
         <canvas ref={canvasRef} data-canvas-brush="" hidden={!enableMask}
           onPointerDown={(e) => { if (!saving && e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); draw(e) } }}
           onPointerMove={(e) => { if (previous.current) draw(e) }}
           onLostPointerCapture={() => { previous.current = null }}
-          className="absolute inset-0 size-full touch-none cursor-crosshair opacity-60"
+          className="absolute inset-0 size-full touch-none cursor-crosshair opacity-60 peer-data-[image-state=loading]:hidden peer-data-[image-state=failed]:hidden"
           aria-label="涂抹要编辑的区域" />
       </div>
       {enableMask && <div className="flex flex-wrap items-center justify-center gap-2">

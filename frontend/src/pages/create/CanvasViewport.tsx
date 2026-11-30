@@ -9,12 +9,15 @@ const MAX_ZOOM = 4
 const ZOOM_STEP = 1.2
 type ZoomPoint = { clientX: number; clientY: number }
 
-export default function CanvasViewport({ canZoom, children, onItemDrag, onBackgroundClick, onReset }: {
+export default function CanvasViewport({ canZoom, children, onItemDrag, onBackgroundClick, onReset, interactionLocked, touchPan, className }: {
   canZoom: boolean
   children: ReactNode
   onItemDrag?: (target: Element) => ((x: number, y: number) => void) | undefined
   onBackgroundClick?: () => void
   onReset?: () => void
+  interactionLocked?: boolean
+  touchPan?: boolean
+  className?: string
 }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -42,10 +45,10 @@ export default function CanvasViewport({ canZoom, children, onItemDrag, onBackgr
     content.style.translate = `${offset.x}px ${offset.y}px`
   }, [])
 
-  const { panning, spaceHeld, bindings } = useCanvasPan(viewportRef, canZoom, moveContent, (target) => {
+  const { panning, spaceHeld, bindings } = useCanvasPan(viewportRef, canZoom && !interactionLocked, moveContent, (target) => {
     const move = onItemDrag?.(target)
     if (move) return (x, y) => move(x / zoomRef.current.displayed, y / zoomRef.current.displayed)
-  })
+  }, touchPan)
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current
@@ -68,6 +71,7 @@ export default function CanvasViewport({ canZoom, children, onItemDrag, onBackgr
   }, [])
 
   const changeZoom = useCallback((getNext: (current: number) => number, point?: ZoomPoint) => {
+    if (interactionLocked) return
     const viewport = viewportRef.current
     const content = contentRef.current
     if (!viewport || !content) return
@@ -82,7 +86,7 @@ export default function CanvasViewport({ canZoom, children, onItemDrag, onBackgr
     anchorRef.current = { x: (clientX - bounds.left) / displayed, y: (clientY - bounds.top) / displayed, clientX, clientY }
     zoomRef.current.requested = next
     setZoom(next)
-  }, [])
+  }, [interactionLocked])
 
   useLayoutEffect(() => {
     zoomRef.current.displayed = zoom
@@ -112,10 +116,10 @@ export default function CanvasViewport({ canZoom, children, onItemDrag, onBackgr
     if (!root || !viewport) return
 
     const handleWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey) return
+      if (!event.ctrlKey && !interactionLocked) return
       event.preventDefault()
       event.stopPropagation()
-      if (!canZoom || event.deltaY === 0) return
+      if (!canZoom || interactionLocked || event.deltaY === 0) return
       const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
         : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? viewport.clientHeight : 1
       const point = event.target instanceof Node && viewport.contains(event.target)
@@ -140,10 +144,10 @@ export default function CanvasViewport({ canZoom, children, onItemDrag, onBackgr
       if (wheel.current) cancelAnimationFrame(wheel.current.frame)
       wheel.current = null
     }
-  }, [canZoom, changeZoom])
+  }, [canZoom, changeZoom, interactionLocked])
 
   return (
-    <div ref={rootRef} className="relative isolate flex min-h-80 flex-1 flex-col lg:min-h-0">
+    <div ref={rootRef} className={cn('relative isolate flex min-h-80 flex-1 flex-col lg:min-h-0', className)}>
       <div ref={viewportRef} {...bindings} onClick={(event) => {
         const target = event.target
         if (target instanceof Element && event.currentTarget.contains(target) && !target.closest('[data-result-card], button, a')) {
@@ -151,6 +155,7 @@ export default function CanvasViewport({ canZoom, children, onItemDrag, onBackgr
         }
       }} className={cn('canvas-grid min-h-0 max-h-[75dvh] flex-1 overflow-auto bg-muted/20 [overflow-anchor:none] lg:max-h-none lg:overscroll-contain',
         canZoom && 'cursor-grab select-none [&_[data-canvas-pan]]:cursor-grab',
+        touchPan && 'touch-none',
         spaceHeld && '[&_*]:cursor-grab!',
         panning && 'cursor-grabbing! [&_*]:cursor-grabbing!')}>
         <div ref={stageRef} className="flex min-h-full w-max min-w-full items-center justify-center overflow-clip p-4">
@@ -162,11 +167,11 @@ export default function CanvasViewport({ canZoom, children, onItemDrag, onBackgr
         </div>
       </div>
       {canZoom && <div role="group" aria-label="画布缩放" className="absolute right-3 bottom-3 z-20 flex items-center gap-0.5 rounded-lg border border-border bg-card/95 p-1 shadow-md">
-        <Button type="button" variant="ghost" size="icon-sm" className="size-7" aria-label="缩小画布" disabled={zoom <= MIN_ZOOM}
+        <Button type="button" variant="ghost" size="icon-sm" className="size-7" aria-label="缩小画布" disabled={interactionLocked || zoom <= MIN_ZOOM}
           onClick={() => changeZoom((current) => current / ZOOM_STEP)}><Minus aria-hidden="true" /></Button>
         <Button type="button" variant="ghost" size="sm" className="h-7 min-w-15 px-2 tabular-nums" aria-label="重置画布缩放"
-          title="恢复到 100% 并居中" onClick={resetView}>{Math.round(zoom * 100)}%</Button>
-        <Button type="button" variant="ghost" size="icon-sm" className="size-7" aria-label="放大画布" disabled={zoom >= MAX_ZOOM}
+          title="恢复到 100% 并居中" disabled={interactionLocked} onClick={resetView}>{Math.round(zoom * 100)}%</Button>
+        <Button type="button" variant="ghost" size="icon-sm" className="size-7" aria-label="放大画布" disabled={interactionLocked || zoom >= MAX_ZOOM}
           onClick={() => changeZoom((current) => current * ZOOM_STEP)}><Plus aria-hidden="true" /></Button>
       </div>}
     </div>

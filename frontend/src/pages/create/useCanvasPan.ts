@@ -7,7 +7,7 @@ type MoveBy = (x: number, y: number) => void
 type BeginItemDrag = (target: Element) => MoveBy | undefined
 type Gesture = { pointerId: number; x: number; y: number; dragging: boolean; target: Element; move?: MoveBy }
 
-export function useCanvasPan(viewportRef: RefObject<HTMLDivElement | null>, enabled: boolean, moveBy: MoveBy, beginItemDrag?: BeginItemDrag) {
+export function useCanvasPan(viewportRef: RefObject<HTMLDivElement | null>, enabled: boolean, moveBy: MoveBy, beginItemDrag?: BeginItemDrag, touchPan?: boolean) {
   const gesture = useRef<Gesture | null>(null)
   const space = useRef(false)
   const spaceDrag = useRef(false)
@@ -64,7 +64,7 @@ export function useCanvasPan(viewportRef: RefObject<HTMLDivElement | null>, enab
   }, [enabled, viewportRef])
 
   function pointerDown(event: PointerEvent<HTMLDivElement>) {
-    if (!enabled || event.pointerType !== 'mouse' || !event.isPrimary || gesture.current) return
+    if (!enabled || (event.pointerType !== 'mouse' && !(touchPan && event.pointerType === 'touch')) || !event.isPrimary || gesture.current) return
     const target = event.target as Element
     const viewport = event.currentTarget
     if (!viewport.contains(target)) return

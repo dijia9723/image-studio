@@ -157,10 +157,11 @@ func (s *Service) RemoveImage(ctx context.Context, projectID, imageID int64) err
 			Delete(&model.ProjectImage{}).Error; err != nil {
 			return err
 		}
-		projectImports := tx.Model(&model.Task{}).Select("id").Where("project_id = ? AND type = ?", projectID, model.TaskTypeImport)
-		if err := tx.Where("image_id = ? AND task_id IN (?)", imageID, projectImports).Delete(&model.TaskImage{}).Error; err != nil {
+		projectTasks := tx.Model(&model.Task{}).Select("id").Where("project_id = ?", projectID)
+		if err := tx.Where("image_id = ? AND task_id IN (?)", imageID, projectTasks).Delete(&model.TaskImage{}).Error; err != nil {
 			return err
 		}
+		projectImports := tx.Model(&model.Task{}).Select("id").Where("project_id = ? AND type = ?", projectID, model.TaskTypeImport)
 		if err := tx.Model(&model.Image{}).Where("id = ? AND task_id IN (?)", imageID, projectImports).Update("task_id", nil).Error; err != nil {
 			return err
 		}

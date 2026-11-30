@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import Icon from '@/components/Icon'
+import LoadingImage from '@/components/LoadingImage'
 import type { ModelConfig } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -142,7 +143,7 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
             </Select>}
             {state.upload ? (
               <div className="flex min-w-0 items-center gap-2 rounded-md border border-input bg-background p-2">
-                {inputUrl && <img src={inputUrl} alt="编辑输入预览" className="size-9 shrink-0 rounded object-cover" draggable={false} />}
+                {inputUrl && <LoadingImage src={inputUrl} alt="编辑输入预览" className="size-9 shrink-0 rounded" imageClassName="size-full object-cover" draggable={false} />}
                 <span className="min-w-0 flex-1 truncate text-xs" title={state.upload.name}>{state.upload.name}</span>
                 <Button type="button" variant="ghost" size="sm" onClick={onChooseInput}>{batchSize > 1 ? '改用单张' : '更换图片'}</Button>
                 <Button type="button" variant="ghost" size="icon-sm" aria-label="移除输入图片"

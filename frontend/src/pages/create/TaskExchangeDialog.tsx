@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { copyImage } from '@/lib/images'
 import { activeTask, isImportTask, taskStatus } from '@/lib/tasks'
 
 const isWindows = /Windows/i.test(navigator.userAgent)
@@ -130,7 +131,7 @@ export async function copyRequestCurl(exchange: TaskExchange) {
   toast.success('已复制 cURL')
 }
 
-export function RecentTaskMenu({ children, onInspect, onCopy, onCopyPrompt, onReuse, onUseAsInput, onRetry, onDelete, task }: {
+export function RecentTaskMenu({ children, onInspect, onCopy, onCopyPrompt, onReuse, onUseAsInput, onRetry, onDeleteImage, onDelete, task }: {
   children: ReactElement
   onInspect: () => void
   onCopy: () => void
@@ -138,11 +139,13 @@ export function RecentTaskMenu({ children, onInspect, onCopy, onCopyPrompt, onRe
   onReuse: () => void
   onUseAsInput: () => void
   onRetry: () => void
+  onDeleteImage: (id: number) => void
   onDelete: () => void
   task: TaskRecord
 }) {
   const itemClass = 'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-xs outline-none data-highlighted:bg-accent data-disabled:pointer-events-none data-disabled:opacity-45'
   const imported = isImportTask(task)
+  const imageId = task.image_id
   const retryable = !imported && (task.status === 'failed' || task.status === 'canceled')
   return (
     <ContextMenu.Root modal={false}>
@@ -155,6 +158,9 @@ export function RecentTaskMenu({ children, onInspect, onCopy, onCopyPrompt, onRe
           <ContextMenu.Item className={itemClass} disabled={!task.image_id} onSelect={onUseAsInput}>
             <WandSparkles size={14} aria-hidden="true" />用作编辑原图
           </ContextMenu.Item>
+          {imageId !== null && <ContextMenu.Item className={itemClass} onSelect={() => void copyImage(imageId)}>
+            <Copy size={14} aria-hidden="true" />复制图片
+          </ContextMenu.Item>}
           <ContextMenu.Item className={itemClass} disabled={!task.prompt} onSelect={onCopyPrompt}>
             <Copy size={14} aria-hidden="true" />复制提示词
           </ContextMenu.Item>
@@ -169,6 +175,9 @@ export function RecentTaskMenu({ children, onInspect, onCopy, onCopyPrompt, onRe
             <Copy size={14} aria-hidden="true" />复制 cURL
           </ContextMenu.Item>
           <ContextMenu.Separator className="my-1 h-px bg-border" />
+          {imageId !== null && <ContextMenu.Item className={itemClass + ' text-destructive data-highlighted:bg-destructive/10'} onSelect={() => onDeleteImage(imageId)}>
+            <Trash2 size={14} aria-hidden="true" />删除图片
+          </ContextMenu.Item>}
           <ContextMenu.Item className={itemClass + ' text-destructive data-highlighted:bg-destructive/10'} disabled={activeTask(task)} onSelect={onDelete}>
             <Trash2 size={14} aria-hidden="true" />删除任务
           </ContextMenu.Item>

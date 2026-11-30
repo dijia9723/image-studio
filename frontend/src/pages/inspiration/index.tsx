@@ -3,6 +3,7 @@ import { ArrowUpRight, Copy, Languages, RefreshCw, Search } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import ConfirmDialog from '@/components/ConfirmDialog'
+import LoadingImage from '@/components/LoadingImage'
 import { Button } from '@/components/ui/button'
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -23,12 +24,15 @@ function SourceLink({ url, children }: { url: string; children: ReactNode }) {
   return <a href={url} target="_blank" rel="noreferrer" className={linkClass}>{children}<ArrowUpRight className="size-3" aria-hidden="true" /></a>
 }
 
-function PreviewImage({ item, className, eager = false }: { item: Inspiration; className: string; eager?: boolean }) {
-  const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading')
-  if (!item.imageUrl || state === 'failed') return null
-  return <img src={item.imageUrl} alt={`${item.title} · 示例图`} loading={eager ? 'eager' : 'lazy'} decoding="async"
-    referrerPolicy="no-referrer" data-loaded={state === 'loaded'} onLoad={() => setState('loaded')} onError={() => setState('failed')}
-    className={cn('data-[loaded=false]:opacity-0', className)} />
+function PreviewImage({ item, className, imageClassName, eager = false }: {
+  item: Inspiration
+  className: string
+  imageClassName: string
+  eager?: boolean
+}) {
+  if (!item.imageUrl) return null
+  return <LoadingImage src={item.imageUrl} alt={`${item.title} · 示例图`} loading={eager ? 'eager' : 'lazy'}
+    referrerPolicy="no-referrer" fallback={null} className={cn('data-[image-state=failed]:hidden', className)} imageClassName={imageClassName} />
 }
 
 function metadata(item: Inspiration) {
@@ -44,7 +48,7 @@ function PromptCard({ item, onOpen, onUse }: { item: Inspiration; onOpen: () => 
         <span className="canvas-grid flex h-full w-full items-center bg-linear-to-br from-primary/10 to-transparent px-4">
           <span className="line-clamp-5 text-sm leading-relaxed break-words text-muted-foreground">{item.prompt}</span>
         </span>
-        <PreviewImage key={item.imageUrl} item={item} className="absolute inset-0 h-full w-full bg-background object-cover" />
+        <PreviewImage item={item} className="absolute inset-0 size-full" imageClassName="size-full bg-background object-cover" />
       </button>
       <CardHeader className="px-3.5 pt-3.5 pb-2">
         <CardTitle className="text-sm leading-snug font-medium break-words">
@@ -152,9 +156,10 @@ function PromptDetailContent({ item, onUse }: { item: Inspiration; onUse: (item:
         <DialogTitle className="font-medium break-words">{item.title}</DialogTitle>
         <DialogDescription className="text-xs">{metadata(item)}</DialogDescription>
       </DialogHeader>
-      <div className="min-h-0 overflow-y-auto p-4 sm:p-5 md:has-[>img[data-loaded=true]]:grid md:grid-cols-[2fr_3fr] md:gap-4">
+      <div className="min-h-0 overflow-y-auto p-4 sm:p-5 md:has-[>[data-image-state]:not([data-image-state=failed])]:grid md:grid-cols-[2fr_3fr] md:gap-4">
         <PreviewImage item={item} eager
-          className="mb-4 max-h-56 w-full rounded-md bg-background object-contain data-[loaded=false]:absolute data-[loaded=false]:size-px md:mb-0 md:max-h-96" />
+          className="mb-4 w-full self-start rounded-md data-[image-state=loading]:h-56 md:mb-0"
+          imageClassName="max-h-56 w-full bg-background object-contain md:max-h-96" />
         <div className="min-w-0 space-y-3">
           {translation ? (
             <Tabs value={view} onValueChange={setView} className="flex-col">
