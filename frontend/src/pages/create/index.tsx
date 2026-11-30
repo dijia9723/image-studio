@@ -577,7 +577,7 @@ export default function CreatePage() {
           </>}
         </div>
 
-        <div ref={importZone} data-edit-drop-target={showInput ? '' : undefined} className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={importZone} data-edit-drop-target={showInput ? '' : undefined} data-file-drop-target="" className="relative flex min-h-0 flex-1 flex-col">
           {(showInput || inputUrl) && <div className={showInput ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
             <CanvasViewport key={inputUrl ?? 'editor'} canZoom={showInput && Boolean(inputUrl)}>
               {inputUrl ? <MaskCanvas src={inputUrl} enableMask={enableMask} /> : (
@@ -688,10 +688,7 @@ export default function CreatePage() {
           toast.error(error instanceof Error ? error.message : '无法读取图片')
         }
       }} />
-      <ImagePreview image={previewImage} onClose={() => setPreviewImage(null)} onEdit={(image) => {
-        setPreviewImage(null)
-        void editImages([image])
-      }} />
+      <ImagePreview image={previewImage} onClose={() => setPreviewImage(null)} onSaved={() => { void refresh() }} />
       {dragImage !== null && <div ref={ghostRef} style={{ transform: 'translate(-9999px, -9999px)' }}
         className="pointer-events-none fixed top-0 left-0 z-[70] size-16 overflow-hidden rounded-lg border border-primary/70 bg-card shadow-2xl will-change-transform">
         <img src={imageFileUrl(dragImage)} alt="" className="size-full object-cover" draggable={false} />

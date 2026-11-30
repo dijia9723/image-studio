@@ -53,7 +53,8 @@ tasks:
       - task: generate:syso
         vars:
           ARCH: '{{.ARCH}}'
-      - '{{if eq .OBFUSCATED "true"}}garble {{.GARBLE_ARGS}} build{{else}}go build{{end}} {{.BUILD_FLAGS}} -o "{{.BIN_DIR}}/{{.APP_NAME}}.exe"'
+          DEV: '{{.DEV}}'
+      - '{{if eq .OBFUSCATED "true"}}garble {{.GARBLE_ARGS}} build{{else}}go build{{end}} {{.BUILD_FLAGS}} -o "{{.BIN_DIR}}/{{.APP_NAME}}{{if eq .DEV "true"}}-dev{{end}}.exe"'
       - cmd: powershell Remove-item *.syso
         platforms: [windows]
       - cmd: rm -f *.syso
@@ -125,7 +126,7 @@ tasks:
     summary: Generates Windows `.syso` file
     dir: build
     cmds:
-      - wails3 generate syso -arch {{.ARCH}} -icon windows/image-studio.ico -manifest windows/wails.exe.manifest -info windows/info.json -out ../wails_windows_{{.ARCH}}.syso
+      - wails3 generate syso -arch {{.ARCH}} -icon windows/image-studio.ico -manifest windows/wails.exe.manifest -info windows/info{{if eq .DEV "true"}}.dev{{end}}.json -out ../wails_windows_{{.ARCH}}.syso
     vars:
       ARCH: '{{.ARCH | default ARCH}}'
 
@@ -141,6 +142,8 @@ tasks:
     dir: build/windows/nsis
     deps:
       - task: build
+        vars:
+          DEV: 'false'
       - task: setup:nsis
     preconditions:
       - sh: '[ "{{.INSTALL_SCOPE}}" = "user" ] || [ "{{.INSTALL_SCOPE}}" = "machine" ]'
@@ -163,6 +166,8 @@ tasks:
     summary: Creates an MSIX package
     deps:
       - task: build
+        vars:
+          DEV: 'false'
     cmds:
       - |-
         wails3 tool msix \
@@ -188,7 +193,7 @@ tasks:
 
   run:
     cmds:
-      - '{{.BIN_DIR}}/{{.APP_NAME}}.exe'
+      - '{{.BIN_DIR}}/{{.APP_NAME}}{{if eq .DEV "true"}}-dev{{end}}.exe'
 
   sign:
     summary: Signs the Windows executable

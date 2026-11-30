@@ -30,8 +30,8 @@ type App struct {
 }
 
 // New 加载配置并初始化日志、数据库与路由。
-func New(configPath string) (*App, error) {
-	cfg, err := config.Load(configPath)
+func New(configPath string, development bool) (*App, error) {
+	cfg, err := config.Load(configPath, development)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +85,10 @@ func (a *App) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return a.Serve(ctx, listener)
+}
+
+func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 	ctx, cancel := context.WithCancel(ctx)
 	runnerDone := make(chan struct{})
 	go func() {

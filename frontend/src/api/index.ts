@@ -1,6 +1,9 @@
-// 开发环境走 Vite 代理，桌面端直接访问本地 Gin 服务。
+import { desktopApiBase, isDevelopment } from '@/lib/desktopRuntime'
+
+// 桌面端使用当前实例的配置端口，浏览器开发模式走 Vite 代理。
 export const BASE =
-  import.meta.env.VITE_API_BASE ?? (import.meta.env.DEV ? '' : 'http://127.0.0.1:19723')
+  desktopApiBase ?? import.meta.env.VITE_API_BASE ??
+  (import.meta.env.DEV ? '' : `http://127.0.0.1:${isDevelopment ? 19724 : 19723}`)
 
 export type ApiResponse<T> = {
   code: number
@@ -161,7 +164,29 @@ export type ProjectRecord = {
   updated_at: string
 }
 
-export const imageFileUrl = (id: number) => `${BASE}/api/images/${id}/file`
+export type OpenWithFile = { path: string; name: string; size: number }
+
+export type OpenWithEntry = {
+  kind: 'file' | 'dir'
+  path: string
+  name: string
+  size?: number
+  files?: OpenWithFile[]
+}
+
+export type OpenWithPending = { entries: OpenWithEntry[]; unreadable: number }
+
+const imageVersions = new Map<number, number>()
+
+// bumpImageVersion 让覆盖后的原图重新拉取，避免命中旧缓存。
+export function bumpImageVersion(id: number) {
+  imageVersions.set(id, Date.now())
+}
+
+export const imageFileUrl = (id: number) => {
+  const version = imageVersions.get(id)
+  return `${BASE}/api/images/${id}/file${version ? `?v=${version}` : ''}`
+}
 export const MAX_EDIT_IMAGE_BYTES = 20 * 1024 * 1024
 
 const editImageExtensions = new Map([
@@ -197,7 +222,7 @@ async function downloadExport(path: string, body: ExportInput & { image_ids?: nu
   saveBlob(blob, name)
 }
 
-function saveBlob(blob: Blob, name: string) {
+export function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -273,6 +298,17 @@ export const endpoints = {
       return requestApi.get<ImageRecord[]>(`/api/images${search ? `?${search}` : ''}`)
     },
     get: (id: number, signal?: AbortSignal) => request<ImageRecord>(`/api/images/${id}`, { signal }),
+    create: (file: File, sourceId?: number) => {
+      const form = new FormData()
+      form.set('image', file)
+      if (sourceId) form.set('source_id', String(sourceId))
+      return request<ImageRecord>('/api/images', { method: 'POST', body: form })
+    },
+    replace: (id: number, file: File) => {
+      const form = new FormData()
+      form.set('image', file)
+      return request<ImageRecord>(`/api/images/${id}/file`, { method: 'PUT', body: form })
+    },
     remove: (id: number) => requestApi.delete<null>(`/api/images/${id}`),
     editInput: async (id: number, signal: AbortSignal) => {
       const response = await fetch(imageFileUrl(id), { signal })
@@ -309,6 +345,14 @@ export const endpoints = {
       body: JSON.stringify({ text, from, to }),
       signal,
     }),
+  openWith: {
+    pending: () => requestApi.get<OpenWithPending>('/api/open-with/pending'),
+    read: async (path: string) => {
+      const response = await fetch(`${BASE}/api/open-with/file?path=${encodeURIComponent(path)}`)
+      if (!response.ok) throw new Error('无法读取文件')
+      return response.blob()
+    },
+  },
   projects: {
     list: () => requestApi.get<ProjectRecord[]>('/api/projects'),
     create: (body: { name: string; description?: string }) =>

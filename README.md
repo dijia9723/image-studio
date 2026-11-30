@@ -41,7 +41,7 @@ image-studio/
 ├── docs/                    # 需求与配置说明
 ├── server/
 │   ├── cmd/server/main.go   # 服务端模式入口（纯 HTTP）
-│   ├── config/              # config.yaml（本地，不入库）与模板
+│   ├── config/              # config.yaml 与 config.dev.yaml（本地，不入库）及模板
 │   ├── data/                # SQLite 数据库与图片（不入库）
 │   ├── internal/
 │   │   ├── bootstrap/       # 配置加载、依赖初始化
@@ -59,7 +59,7 @@ image-studio/
     │   ├── api/             # 接口封装
     │   ├── store/           # Zustand 状态
     │   └── routes/          # 路由与导航
-    └── vite.config.ts       # 开发服务器将 /api 代理到 127.0.0.1:19723
+    └── vite.config.ts       # 开发服务器将 /api 代理到 127.0.0.1:19724
 ```
 
 ## 快速开始
@@ -75,14 +75,14 @@ image-studio/
 ### 1. 准备配置
 
 ```bash
-cp server/config/config.example.yaml server/config/config.yaml
+cp server/config/config.dev.example.yaml server/config/config.dev.yaml
 ```
 
 按需填写 `generation.openai_api_key`、`generation.gemini_api_key`，或通过环境变量注入：
 
 ```bash
-IMAGE_STUDIO_OPENAI_API_KEY=sk-xxx
-IMAGE_STUDIO_GEMINI_API_KEY=xxx
+IMAGE_STUDIO_DEV_OPENAI_API_KEY=sk-xxx
+IMAGE_STUDIO_DEV_GEMINI_API_KEY=xxx
 ```
 
 首次启动会自动创建数据库、图片目录并执行迁移。
@@ -93,12 +93,19 @@ IMAGE_STUDIO_GEMINI_API_KEY=xxx
 # 桌面应用（开发模式，带热重载）
 wails3 task dev
 
-# 仅启动 HTTP 服务端
-wails3 task run:server
+# 仅启动开发环境的 HTTP 服务端
+wails3 task run:server DEV=true
 
-# 仅开发前端（默认 http://127.0.0.1:9245，/api 代理到 19723）
-wails3 task dev:frontend
+# 仅开发前端（默认 http://127.0.0.1:9245，/api 代理到 19724）
+pnpm --dir frontend dev
 ```
+
+| 环境 | 应用名称 | 本地 API | 配置文件 | 数据目录 |
+| --- | --- | --- | --- | --- |
+| 开发 | Image Studio dev | `127.0.0.1:19724` | `server/config/config.dev.yaml` | `server/data-dev` |
+| 正式 | Image Studio | `127.0.0.1:19723` | `server/config/config.yaml` | `server/data` |
+
+桌面端读取当前环境配置中的 API 端口。修改开发 API 端口后，在单独运行 Vite 时用 `VITE_DEV_API_TARGET` 指向该端口。仅启动正式环境服务端使用 `wails3 task run:server`。
 
 ## 构建与打包
 
@@ -120,7 +127,11 @@ wails3 task run:docker     # 构建并运行镜像（默认映射 8080 端口）
 - **覆盖升级**：沿用上一次的安装目录（记录在卸载注册表中），更新程序文件、配置模板和 README，但**不会覆盖已有的 `config.yaml`，也不会清空 `server/data`**；数据库结构由应用启动时自动迁移。
 - **卸载**：只删除程序文件，询问是否同时删除本地配置和图片数据，默认保留。
 
-安装版读写安装目录下的 `server/data`，与仓库开发环境的 `server/data` 相互独立；应用启动时优先按可执行文件所在目录定位配置和数据。
+简体中文安装向导提供图片格式选择。首次安装默认勾选 `.png`、`.jpg`、`.jpeg`、`.webp` 和 `.gif`，覆盖升级保留上次的选择。勾选完成页的「设置为默认打开方式」后，可在 Windows 设置中确认各格式的默认应用。
+
+安装版读写安装目录下的 `server/data`。应用启动时优先按可执行文件所在目录定位配置和数据。
+
+关闭正式版窗口会将应用隐藏到系统托盘。左键点击托盘图标可恢复窗口，右键菜单可导入图片、打开素材库和任务管理、进入设置或退出应用。勾选「开机自启（登录后驻留托盘）」后，Windows 会在当前用户登录时启动应用。
 
 如需全机安装：
 
@@ -132,7 +143,7 @@ wails3 task package INSTALL_SCOPE=machine
 
 ## 配置说明
 
-配置位于 `server/config/config.yaml`，字段可参考 [config.example.yaml](server/config/config.example.yaml)：
+正式版配置字段可参考 [config.example.yaml](server/config/config.example.yaml)，开发版字段相同。正式版使用 `IMAGE_STUDIO_OPENAI_API_KEY` 和 `IMAGE_STUDIO_GEMINI_API_KEY` 注入凭证。
 
 | 配置 | 说明 |
 | --- | --- |
@@ -172,5 +183,5 @@ go test ./...
 
 ## 说明
 
-- `server/config/config.yaml`、`server/data/`、`frontend/dist/`、`bin/` 等已加入 `.gitignore`，不会提交到仓库。
+- 本地配置 `config.yaml`、`config.dev.yaml` 和数据目录 `server/data/`、`server/data-dev/` 已加入 `.gitignore`。
 - 购买与支付尚未接入真实支付服务，订单仅支持查询；运营兑换码在本地配置中登记。

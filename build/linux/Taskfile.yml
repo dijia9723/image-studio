@@ -29,7 +29,7 @@ tasks:
           GARBLE_ARGS: '{{.GARBLE_ARGS}}'
           CGO_ENABLED: '{{.CGO_ENABLED}}'
     vars:
-      DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}'
+      DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}{{if eq .DEV "true"}}-dev{{end}}'
       OUTPUT: '{{ .OUTPUT | default .DEFAULT_OUTPUT }}'
       # Determine target architecture (defaults to host ARCH if not specified)
       TARGET_ARCH: '{{.ARCH | default ARCH}}'
@@ -180,7 +180,7 @@ tasks:
 
   run:
     cmds:
-      - '{{.BIN_DIR}}/{{.APP_NAME}}'
+      - '{{.BIN_DIR}}/{{.APP_NAME}}{{if eq .DEV "true"}}-dev{{end}}'
 
   sign:deb:
     summary: Signs the DEB package

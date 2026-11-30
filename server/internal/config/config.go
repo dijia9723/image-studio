@@ -1,10 +1,19 @@
 package config
 
 import (
+	"fmt"
+	"net"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
+)
+
+const (
+	productionPort  = 19723
+	developmentPort = 19724
 )
 
 // Config 是应用的全部配置，来源为 YAML 文件。
@@ -46,6 +55,26 @@ type GenerationConfig struct {
 	GeminiAPIKey  string `yaml:"gemini_api_key"`
 	// UpstreamTimeout 是单次上游生成请求的最长等待时间。
 	UpstreamTimeout time.Duration `yaml:"upstream_timeout"`
+	development     bool
+}
+
+func (c GenerationConfig) OpenAIKey() string {
+	return c.apiKey(c.OpenAIAPIKey, "OPENAI_API_KEY")
+}
+
+func (c GenerationConfig) GeminiKey() string {
+	return c.apiKey(c.GeminiAPIKey, "GEMINI_API_KEY")
+}
+
+func (c GenerationConfig) apiKey(value, name string) string {
+	if key := strings.TrimSpace(value); key != "" {
+		return key
+	}
+	prefix := "IMAGE_STUDIO_"
+	if c.development {
+		prefix = "IMAGE_STUDIO_DEV_"
+	}
+	return strings.TrimSpace(os.Getenv(prefix + name))
 }
 
 type CreditsConfig struct {
@@ -58,7 +87,7 @@ func Default() Config {
 		App: AppConfig{Name: "Image Studio"},
 		Server: ServerConfig{
 			Host: "127.0.0.1",
-			Port: 19723,
+			Port: productionPort,
 			Mode: "debug",
 			AllowOrigins: []string{
 				"http://localhost:9245",
@@ -76,8 +105,23 @@ func Default() Config {
 }
 
 // Load 读取配置文件，文件不存在时回退到默认配置。
-func Load(path string) (Config, error) {
+func Load(path string, development bool) (Config, error) {
 	cfg := Default()
+	defaultPath := "server/config/config.yaml"
+	if development {
+		defaultPath = "server/config/config.dev.yaml"
+		cfg.App.Name = "Image Studio dev"
+		cfg.Server.Port = developmentPort
+		cfg.Storage = StorageConfig{
+			Database: "server/data-dev/image-studio.db",
+			Images:   "server/data-dev/images",
+		}
+		cfg.Generation.development = true
+	}
+	if path == "" {
+		path = defaultPath
+	}
+	defaultPort := cfg.Server.Port
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -88,22 +132,20 @@ func Load(path string) (Config, error) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return cfg, err
 	}
+	if cfg.Server.Port == 0 {
+		cfg.Server.Port = defaultPort
+	}
+	if cfg.Server.Port < 1 || cfg.Server.Port > 65535 {
+		return cfg, fmt.Errorf("%s: 无效的 server.port %d", path, cfg.Server.Port)
+	}
 	return cfg, nil
 }
 
 // Addr 返回 HTTP 监听地址。
 func (c Config) Addr() string {
-	return c.Server.Host + ":" + itoa(c.Server.Port)
-}
-
-func itoa(v int) string {
-	if v == 0 {
-		return "19723"
+	port := c.Server.Port
+	if port == 0 {
+		port = productionPort
 	}
-	digits := make([]byte, 0, 5)
-	for v > 0 {
-		digits = append([]byte{byte('0' + v%10)}, digits...)
-		v /= 10
-	}
-	return string(digits)
+	return net.JoinHostPort(c.Server.Host, strconv.Itoa(port))
 }

@@ -14,10 +14,11 @@ import (
 )
 
 func main() {
-	configPath := flag.String("config", "server/config/config.yaml", "配置文件路径")
+	configPath := flag.String("config", "", "覆盖当前环境的配置文件路径")
+	development := flag.Bool("dev", false, "使用开发环境配置")
 	flag.Parse()
 
-	app, err := bootstrap.New(*configPath)
+	app, err := bootstrap.New(*configPath, *development)
 	if err != nil {
 		log.Fatalf("初始化失败: %v", err)
 	}

@@ -5,15 +5,15 @@
 		<key>CFBundleExecutable</key>
 		<string>image-studio</string>
 		<key>CFBundleGetInfoString</key>
-		<string>Image Studio</string>
+		<string>Image Studio dev</string>
 		<key>CFBundleIconFile</key>
 		<string>icons</string>
 		<key>CFBundleIconName</key>
 		<string>appicon</string>
 		<key>CFBundleIdentifier</key>
-		<string>com.muse.imagestudio</string>
+		<string>com.muse.imagestudio.dev</string>
 		<key>CFBundleName</key>
-		<string>Image Studio</string>
+		<string>Image Studio dev</string>
 		<key>CFBundlePackageType</key>
 		<string>APPL</string>
 		<key>CFBundleShortVersionString</key>

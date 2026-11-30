@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -34,13 +33,9 @@ type Service struct {
 }
 
 func NewService(db *gorm.DB, cfg config.GenerationConfig) *Service {
-	key := strings.TrimSpace(cfg.OpenAIAPIKey)
-	if key == "" {
-		key = strings.TrimSpace(os.Getenv("IMAGE_STUDIO_OPENAI_API_KEY"))
-	}
 	provider := describeProvider(model.Provider{
 		ID: -1, Name: "内置 OpenAI", Protocol: GPTImage, Builtin: true,
-		BaseURL: defaultBaseURL(GPTImage, cfg.OpenAIBaseURL), APIKey: key,
+		BaseURL: defaultBaseURL(GPTImage, cfg.OpenAIBaseURL), APIKey: cfg.OpenAIKey(),
 	})
 	presets := []model.Model{
 		{ID: -1, Name: "GPT Image 2.6 Sunburst", RemoteModel: "gpt-image-2.6-sunburst", Visible: true},

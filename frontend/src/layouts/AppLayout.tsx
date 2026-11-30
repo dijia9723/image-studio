@@ -3,8 +3,10 @@ import { Outlet } from 'react-router-dom'
 import Header from '@/components/Header'
 import MobileNav from '@/components/MobileNav'
 import Sidebar from '@/components/Sidebar'
+import { isDesktopWebview } from '@/lib/desktopRuntime'
 import { activeTask } from '@/lib/tasks'
 import { useStudioStore } from '@/store/useStudioStore'
+import OpenWithImport from './OpenWithImport'
 import WorkspaceDrop from './WorkspaceDrop'
 
 export default function AppLayout() {
@@ -37,6 +39,7 @@ export default function AppLayout() {
       </main>
       <MobileNav />
       <WorkspaceDrop />
+      {isDesktopWebview && <OpenWithImport />}
     </div>
   )
 }

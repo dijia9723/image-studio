@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -49,14 +48,8 @@ var geminiSeedModels = []seedModel{
 // SeedCustom 将配置中的中转服务注册为可编辑的自定义服务商与模型。
 // 已存在相同协议与地址的服务商时复用，不覆盖用户在界面中的修改。
 func (s *Service) SeedCustom(ctx context.Context, cfg config.GenerationConfig) error {
-	key := strings.TrimSpace(cfg.OpenAIAPIKey)
-	if key == "" {
-		key = strings.TrimSpace(os.Getenv("IMAGE_STUDIO_OPENAI_API_KEY"))
-	}
-	geminiKey := strings.TrimSpace(cfg.GeminiAPIKey)
-	if geminiKey == "" {
-		geminiKey = strings.TrimSpace(os.Getenv("IMAGE_STUDIO_GEMINI_API_KEY"))
-	}
+	key := cfg.OpenAIKey()
+	geminiKey := cfg.GeminiKey()
 	if geminiKey == "" {
 		geminiKey = key
 	}

@@ -72,7 +72,7 @@ export function useCanvasPan(viewportRef: RefObject<HTMLDivElement | null>, enab
     if (event.button !== 0 && event.button !== 1) return
 
     const forced = event.button === 1 || space.current
-    if (!forced && (target.closest('[data-canvas-brush]') || (target.closest(controls) && !target.closest('[data-canvas-pan]')))) return
+    if (!forced && (target.closest('[data-canvas-brush], [data-canvas-interactive]') || (target.closest(controls) && !target.closest('[data-canvas-pan]')))) return
     gesture.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, dragging: forced, target }
 
     if (forced) {

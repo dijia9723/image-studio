@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import Icon from '@/components/Icon'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { appName } from '@/lib/desktopRuntime'
 import { useStudioStore } from '@/store/useStudioStore'
 
 export default function Header() {
@@ -15,7 +16,7 @@ export default function Header() {
     <header className="fixed inset-x-0 top-0 z-40 flex h-11 items-center border-b border-border bg-background/95 px-3 backdrop-blur-md">
       {!nativeTitlebar && <div className="flex w-auto shrink-0 items-center gap-2.5 md:w-[200px]">
         <img src={`${import.meta.env.BASE_URL}image-studio-logo.png`} alt="" width={26} height={26} className="size-6.5 shrink-0" />
-        <span className="text-sm font-semibold tracking-tight">Image Studio</span>
+        <span className="text-sm font-semibold tracking-tight">{appName}</span>
       </div>}
       <div className="flex min-w-0 flex-1 items-center gap-2 px-2 text-xs text-muted-foreground">
         <span className="hidden md:inline">工作空间</span>

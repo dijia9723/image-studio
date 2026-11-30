@@ -9,6 +9,7 @@ import { formatSize, formatTime } from '@/lib/format'
 import { isImportTask } from '@/lib/tasks'
 import { cn } from '@/lib/utils'
 import CanvasViewport from './CanvasViewport'
+import ImageEditor, { type ImageSaveMode } from './ImageEditor'
 
 const formatLabels: Record<string, string> = { jpg: 'JPEG', jpeg: 'JPEG', png: 'PNG', webp: 'WebP', gif: 'GIF' }
 
@@ -214,11 +215,10 @@ export type PreviewTarget = {
   origin?: { model?: string | null; createdAt?: string }
 }
 
-export function ImagePreviewDialog({ image, onClose, onEdit, editLabel = '编辑此图' }: {
+export function ImagePreviewDialog({ image, onClose, onSaved }: {
   image: PreviewTarget | null
   onClose: () => void
-  onEdit?: (image: PreviewTarget) => void
-  editLabel?: string
+  onSaved?: (image: ImageRecord, mode: ImageSaveMode) => void
 }) {
   const [info, setInfo] = useState<ImageRecord | null>(null)
   const imageId = image?.id
@@ -236,6 +236,7 @@ export function ImagePreviewDialog({ image, onClose, onEdit, editLabel = '编辑
   }, [imageId])
 
   const prompt = info?.prompt || image?.prompt
+  const editable = Boolean(info && info.format.toLowerCase() !== 'gif')
 
   return (
     <Dialog.Root open={image !== null} onOpenChange={(open) => { if (!open) onClose() }}>
@@ -251,43 +252,53 @@ export function ImagePreviewDialog({ image, onClose, onEdit, editLabel = '编辑
           <div className="flex min-w-0 shrink-0 items-center gap-3 border-b border-border px-4 py-2">
             <div className="min-w-0 flex-1">
               <Dialog.Title className="text-sm font-medium">图片预览</Dialog.Title>
-              <Dialog.Description className="mt-0.5 truncate text-xs text-muted-foreground" title={prompt}>{prompt || image.alt}</Dialog.Description>
+              <Dialog.Description className="mt-0.5 truncate text-xs text-muted-foreground" title={prompt}>
+                {prompt || image.alt}
+              </Dialog.Description>
             </div>
-            {onEdit && <Button type="button" variant="secondary" size="sm" onClick={() => onEdit(image)}>
-              <WandSparkles aria-hidden="true" />{editLabel}
-            </Button>}
             <Dialog.Close asChild><Button type="button" variant="ghost" size="icon-sm" aria-label="关闭大图"><X aria-hidden="true" /></Button></Dialog.Close>
           </div>
           <div className="flex min-h-0 min-w-0 flex-1">
-            <CanvasViewport canZoom>
-              <img src={imageFileUrl(image.id)} alt={image.alt} draggable={false}
-                className="mx-auto block max-h-[calc(94dvh-9rem)] max-w-full select-none object-contain" />
-            </CanvasViewport>
-            <aside className="hidden w-64 shrink-0 overflow-y-auto border-l border-border p-3 sm:block" aria-label="图片信息">
-              <div className="space-y-4 text-xs">
-                <section className="space-y-1.5">
-                  <h3 className="text-[11px] font-medium text-muted-foreground">图片属性</h3>
-                  <dl className="space-y-1.5">
-                    <DetailRow label="尺寸">{info ? `${info.width} × ${info.height}` : '—'}</DetailRow>
-                    <DetailRow label="格式">{formatLabel(info?.format)}</DetailRow>
-                    <DetailRow label="大小">{formatSize(info?.size ?? 0) || '—'}</DetailRow>
-                    <DetailRow label="文件名">{info?.file_name || '—'}</DetailRow>
-                    <DetailRow label="创建时间">{formatDateTime(info?.created_at)}</DetailRow>
-                  </dl>
-                </section>
-                {image.origin && <section className="space-y-1.5">
-                  <h3 className="text-[11px] font-medium text-muted-foreground">生成信息</h3>
-                  <dl className="space-y-1.5">
-                    <DetailRow label="模型">{image.origin.model || '—'}</DetailRow>
-                    <DetailRow label="生成时间">{formatDateTime(image.origin.createdAt)}</DetailRow>
-                  </dl>
-                </section>}
-                {prompt && <section className="space-y-1.5">
-                  <h3 className="text-[11px] font-medium text-muted-foreground">提示词</h3>
-                  <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground/90">{prompt}</p>
-                </section>}
-              </div>
-            </aside>
+            {editable ? <ImageEditor
+              imageId={image.id}
+              fileName={info?.file_name}
+              format={info?.format}
+              onCancel={onClose}
+              onSaved={(record, mode) => {
+                onSaved?.(record, mode)
+                onClose()
+              }}
+            /> : <>
+              <CanvasViewport canZoom>
+                <img src={imageFileUrl(image.id)} alt={image.alt} draggable={false}
+                  className="mx-auto block max-h-[calc(94dvh-9rem)] max-w-full select-none object-contain" />
+              </CanvasViewport>
+              <aside className="hidden w-64 shrink-0 overflow-y-auto border-l border-border p-3 sm:block" aria-label="图片信息">
+                <div className="space-y-4 text-xs">
+                  <section className="space-y-1.5">
+                    <h3 className="text-[11px] font-medium text-muted-foreground">图片属性</h3>
+                    <dl className="space-y-1.5">
+                      <DetailRow label="尺寸">{info ? `${info.width} × ${info.height}` : '—'}</DetailRow>
+                      <DetailRow label="格式">{formatLabel(info?.format)}</DetailRow>
+                      <DetailRow label="大小">{formatSize(info?.size ?? 0) || '—'}</DetailRow>
+                      <DetailRow label="文件名">{info?.file_name || '—'}</DetailRow>
+                      <DetailRow label="创建时间">{formatDateTime(info?.created_at)}</DetailRow>
+                    </dl>
+                  </section>
+                  {image.origin && <section className="space-y-1.5">
+                    <h3 className="text-[11px] font-medium text-muted-foreground">生成信息</h3>
+                    <dl className="space-y-1.5">
+                      <DetailRow label="模型">{image.origin.model || '—'}</DetailRow>
+                      <DetailRow label="生成时间">{formatDateTime(image.origin.createdAt)}</DetailRow>
+                    </dl>
+                  </section>}
+                  {prompt && <section className="space-y-1.5">
+                    <h3 className="text-[11px] font-medium text-muted-foreground">提示词</h3>
+                    <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground/90">{prompt}</p>
+                  </section>}
+                </div>
+              </aside>
+            </>}
           </div>
         </Dialog.Content>
       </Dialog.Portal>}
@@ -295,10 +306,10 @@ export function ImagePreviewDialog({ image, onClose, onEdit, editLabel = '编辑
   )
 }
 
-export function ImagePreview({ image, onClose, onEdit }: {
+export function ImagePreview({ image, onClose, onSaved }: {
   image: CanvasImage | null
   onClose: () => void
-  onEdit: (image: CanvasImage) => void
+  onSaved?: (record: ImageRecord, mode: ImageSaveMode) => void
 }) {
   const imported = image ? isImportTask(image.task) : false
   return <ImagePreviewDialog
@@ -309,6 +320,6 @@ export function ImagePreview({ image, onClose, onEdit }: {
       origin: imported ? undefined : { model: image.task.model_name, createdAt: image.task.created_at },
     }}
     onClose={onClose}
-    onEdit={() => { if (image) onEdit(image) }}
+    onSaved={onSaved}
   />
 }

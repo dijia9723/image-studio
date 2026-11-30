@@ -62,6 +62,10 @@ func (h *Handler) File(c *gin.Context) {
 		response.Fail(c, errcode.NotFound)
 		return
 	}
+	c.Header("Cache-Control", "no-cache")
+	if mime := mimeByExt(item.Format); mime != "application/octet-stream" {
+		c.Header("Content-Type", mime)
+	}
 	c.File(item.Path)
 }
 

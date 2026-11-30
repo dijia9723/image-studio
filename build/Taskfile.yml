@@ -82,6 +82,8 @@ tasks:
     sources:
       - "**/*"
       - exclude: node_modules/**/*
+      - exclude: dist/**/*
+      - '../app_mode_{{if eq .DEV "true"}}development{{else}}production{{end}}.go'
     generates:
       - dist/**/*
     deps:
@@ -240,7 +242,7 @@ tasks:
     deps:
       - task: build:server
     cmds:
-      - '"./{{.BIN_DIR}}/{{.APP_NAME}}-server{{exeExt}}" -config server/config/config.yaml'
+      - '"./{{.BIN_DIR}}/{{.APP_NAME}}-server{{exeExt}}"{{if eq .DEV "true"}} -dev{{end}}'
 
   build:docker:
     summary: Builds a Docker image for server mode deployment

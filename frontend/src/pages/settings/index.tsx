@@ -17,6 +17,7 @@ import {
   type OrderRecord,
 } from '@/api'
 import { formatTime } from '@/lib/format'
+import { appName } from '@/lib/desktopRuntime'
 import { ASPECT_RATIOS, RESOLUTIONS, ratioFromSize, resolutionFromSize, sizeFor } from '@/lib/sizes'
 import { PREFERENCES_KEY, useStudioStore } from '@/store/useStudioStore'
 
@@ -233,9 +234,9 @@ function AboutPanel() {
     <div className="max-w-2xl space-y-5">
       <Card className="gap-3 p-5 py-5">
         <div className="flex items-center gap-3">
-          <img src="/image-studio-logo.png" alt="Image Studio" className="size-11 rounded-lg" />
+          <img src="/image-studio-logo.png" alt="" className="size-11 rounded-lg" />
           <div>
-            <h2 className="text-sm font-medium">Image Studio</h2>
+            <h2 className="text-sm font-medium">{appName}</h2>
             <p className="text-[10px] text-muted-foreground">版本 {version}</p>
           </div>
         </div>

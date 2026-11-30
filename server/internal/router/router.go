@@ -10,6 +10,7 @@ import (
 	"image-studio/server/internal/modules/credit"
 	"image-studio/server/internal/modules/image"
 	"image-studio/server/internal/modules/model"
+	"image-studio/server/internal/modules/openwith"
 	"image-studio/server/internal/modules/order"
 	"image-studio/server/internal/modules/project"
 	"image-studio/server/internal/modules/task"
@@ -52,6 +53,7 @@ func New(deps Deps) *gin.Engine {
 	image.New(deps.DB, deps.Config.Storage.Images).Register(api)
 	order.New(deps.DB).Register(api)
 	project.New(deps.DB).Register(api)
+	openwith.New().Register(api)
 	translate.New().Register(api)
 
 	engine.NoRoute(func(c *gin.Context) {

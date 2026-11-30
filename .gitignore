@@ -8,4 +8,6 @@ frontend/node_modules
 frontend/.pnpm-store-tmp
 frontend/.pnpm-store
 server/config/config.yaml
+server/config/config.dev.yaml
 server/data/
+server/data-dev/

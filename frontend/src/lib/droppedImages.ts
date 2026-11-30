@@ -6,6 +6,18 @@ type DroppedItems = {
   unreadable: number
 }
 
+type DesktopWindow = Window & {
+  chrome?: { webview?: { postMessageWithAdditionalObjects?: unknown } }
+  _wails?: { flags?: { enableFileDrop?: boolean }; handlePlatformFileDrop?: unknown }
+}
+
+export function usesNativeFileDrop() {
+  const { chrome, _wails } = window as DesktopWindow
+  return _wails?.flags?.enableFileDrop === true
+    && typeof _wails.handlePlatformFileDrop === 'function'
+    && typeof chrome?.webview?.postMessageWithAdditionalObjects === 'function'
+}
+
 export function isFileDrag(transfer: DataTransfer): boolean {
   return transfer.types.includes('Files') || Array.from(transfer.items).some((item) => item.kind === 'file')
 }

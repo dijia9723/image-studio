@@ -124,7 +124,7 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
             <h2 className="text-sm font-semibold">{editing ? '编辑设置' : '生成设置'}</h2>
             <Link to="/settings?tab=models" className="text-xs text-primary">管理模型</Link>
           </div>
-          {editing && <div className="grid gap-1.5" data-edit-drop-target="">
+          {editing && <div className="grid gap-1.5" data-edit-drop-target="" data-file-drop-target="">
             <span className={labelClass}>{batchSize > 1 ? `批量编辑 · ${batchSize} 张原图` : '编辑原图'}</span>
             {batchSize > 1 && <Select value={activeInput ? String(activeInput.id) : ''} onValueChange={(value) => state.selectBatchInput(Number(value))}>
               <SelectTrigger size="sm" className="w-full text-xs" aria-label="当前编辑原图"><SelectValue /></SelectTrigger>

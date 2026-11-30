@@ -35,12 +35,16 @@ Unicode true
 ####
 !include "wails_tools.nsh"
 
+!define WAILS_WIN10_REQUIRED "需要 Windows 10 或更高版本才能安装。"
+!define WAILS_ARCHITECTURE_NOT_SUPPORTED "此安装包不支持当前系统架构。支持的架构为 ${ARCH}。"
+!define WAILS_INSTALL_WEBVIEW_DETAILPRINT "正在安装 WebView2 运行时"
+
 # The version information for this two must consist of 4 parts
 VIProductVersion "${INFO_PRODUCTVERSION}.0"
 VIFileVersion    "${INFO_PRODUCTVERSION}.0"
 
 VIAddVersionKey "CompanyName"     "${INFO_COMPANYNAME}"
-VIAddVersionKey "FileDescription" "${INFO_PRODUCTNAME} Installer"
+VIAddVersionKey "FileDescription" "${INFO_PRODUCTNAME} 安装向导"
 VIAddVersionKey "ProductVersion"  "${INFO_PRODUCTVERSION}"
 VIAddVersionKey "FileVersion"     "${INFO_PRODUCTVERSION}"
 VIAddVersionKey "LegalCopyright"  "${INFO_COPYRIGHT}"
@@ -49,7 +53,7 @@ VIAddVersionKey "ProductName"     "${INFO_PRODUCTNAME}"
 # Enable HiDPI support. https://nsis.sourceforge.io/Reference/ManifestDPIAware
 ManifestDPIAware true
 
-!include "MUI.nsh"
+!include "MUI2.nsh"
 
 !define MUI_ICON "..\image-studio.ico"
 !define MUI_UNICON "..\image-studio.ico"
@@ -59,13 +63,25 @@ ManifestDPIAware true
 
 !insertmacro MUI_PAGE_WELCOME # Welcome to the installer page.
 # !insertmacro MUI_PAGE_LICENSE "resources\eula.txt" # Adds a EULA page to the installer
+!define MUI_PAGE_HEADER_TEXT "选择安装目录"
+!define MUI_PAGE_HEADER_SUBTEXT "选择安装 Image Studio 的文件夹。"
+!define MUI_DIRECTORYPAGE_TEXT_TOP "你可以使用下面的路径，也可以单击「浏览」选择其他文件夹。"
+!define MUI_DIRECTORYPAGE_TEXT_DESTINATION "安装目录"
 !insertmacro MUI_PAGE_DIRECTORY # In which folder install page.
+Page custom ImageFormatsPage
 !insertmacro MUI_PAGE_INSTFILES # Installing page.
+
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION OpenDefaultAppsSettings
+!define MUI_FINISHPAGE_RUN_TEXT "设置为默认打开方式（打开 Windows 设置）"
+!define MUI_FINISHPAGE_RUN_NOTCHECKED
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowDefaultAppsOption
 !insertmacro MUI_PAGE_FINISH # Finished installation page.
 
 !insertmacro MUI_UNPAGE_INSTFILES # Uninstalling page
 
-!insertmacro MUI_LANGUAGE "English" # Set the Language of the installer
+!insertmacro MUI_LANGUAGE "SimpChinese"
+!include "image_associations.nsh"
 
 ## The following two statements can be used to sign the installer and the uninstaller. The path to the binaries are provided in %1
 #!uninstfinalize 'signtool --file "%1"'
@@ -82,6 +98,15 @@ ShowInstDetails show # This will always show the installation details.
 
 Function .onInit
    !insertmacro wails.checkArchitecture
+   !insertmacro wails.setShellContext
+   SetRegView 64
+
+   ; 首次安装全选。覆盖安装时保留上次的勾选，包括全部取消的情况。
+   ClearErrors
+   ReadRegDWORD $SelectedImageFormats SHCTX "${UNINST_KEY}" "ImageFileTypes"
+   ${If} ${Errors}
+       StrCpy $SelectedImageFormats ${ALL_IMAGE_FORMATS}
+   ${EndIf}
 
    ; 覆盖升级：仅在未用 /D 指定目录时，沿用上一次选择的安装目录。
    !if "${WAILS_INSTALL_SCOPE}" == "user"
@@ -90,12 +115,7 @@ Function .onInit
        StrCpy $1 "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
    !endif
    ${If} $INSTDIR == $1
-       SetRegView 64
-       !if "${WAILS_INSTALL_SCOPE}" == "user"
-           ReadRegStr $0 HKCU "${UNINST_KEY}" "InstallLocation"
-       !else
-           ReadRegStr $0 HKLM "${UNINST_KEY}" "InstallLocation"
-       !endif
+       ReadRegStr $0 SHCTX "${UNINST_KEY}" "InstallLocation"
        ${If} $0 != ""
            StrCpy $INSTDIR $0
        ${EndIf}
@@ -127,7 +147,7 @@ Section
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
 
-    !insertmacro wails.associateFiles
+    Call RegisterImageAssociations
     !insertmacro wails.associateCustomProtocols
     
     !insertmacro wails.writeUninstaller
@@ -142,6 +162,15 @@ SectionEnd
 
 Section "uninstall" 
     !insertmacro wails.setShellContext
+    SetRegView 64
+
+    ; 清理由当前安装写入的登录启动项，避免删除其他目录中的同名应用设置。
+    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ImageStudio"
+    StrCmp $0 '$\"$INSTDIR\${PRODUCT_EXECUTABLE}$\" --start-in-tray' removeAutostart
+    StrCmp $0 "$INSTDIR\${PRODUCT_EXECUTABLE} --start-in-tray" removeAutostart autostartDone
+    removeAutostart:
+        DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ImageStudio"
+    autostartDone:
 
     ; 默认保留配置和图片数据；仅在用户明确确认时删除。静默卸载自动保留。
     IfFileExists "$INSTDIR\server\data\*.*" 0 dataKept
@@ -162,7 +191,7 @@ Section "uninstall"
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
 
-    !insertmacro wails.unassociateFiles
+    Call un.RemoveImageAssociations
     !insertmacro wails.unassociateCustomProtocols
 
     !insertmacro wails.deleteUninstaller

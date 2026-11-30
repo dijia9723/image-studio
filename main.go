@@ -4,18 +4,21 @@ import (
 	"context"
 	"embed"
 	"log"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
-	"sync/atomic"
 	"syscall"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	serverapp "image-studio/server/app"
+	"image-studio/server/shared/openwith"
 	"image-studio/server/shared/savedialog"
 )
 
@@ -28,32 +31,72 @@ var assets embed.FS
 var appIcon []byte
 
 func main() {
-	useAppDirectory()
-	app, err := serverapp.New("server/config/config.yaml")
-	if err != nil {
-		log.Fatalf("初始化失败: %v", err)
-	}
+	// 资源管理器通过“打开方式”传入的路径需要在切换工作目录前解析。
+	launchArgs := os.Args[1:]
+	launchPaths := openwith.ExistingPaths(launchArgs, "")
+
+	var app *serverapp.App
+	var mainWindow *application.WebviewWindow
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	serverDone := make(chan struct{})
 
 	wailsApp := application.New(application.Options{
-		Name:        "Image Studio",
+		Name:        appName,
 		Description: "基于生图大模型的图片编辑工作台",
 		Icon:        appIcon,
+		Windows: application.WindowsOptions{
+			WebviewUserDataPath: developmentWebViewPath(),
+		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: appInstanceID,
+			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
+				// Wails 会把第二实例的完整参数转发过来，首项是程序自身路径。
+				args := data.Args
+				if len(args) > 1 {
+					args = args[1:]
+				} else {
+					args = nil
+				}
+				paths := openwith.ExistingPaths(args, data.WorkingDir)
+				if startsInTray(args, paths) {
+					return
+				}
+				openwith.Push(paths...)
+				application.InvokeAsync(func() {
+					showMainWindow(mainWindow)
+					if len(paths) > 0 {
+						notifyOpenPaths(mainWindow, false)
+					}
+				})
+			},
+		},
 		OnShutdown: func() {
 			stop()
 			<-serverDone
-			_ = app.Close()
+			if app != nil {
+				_ = app.Close()
+			}
 		},
 	})
+	useAppDirectory()
+
+	if len(launchPaths) > 0 {
+		openwith.Push(launchPaths...)
+	}
+
+	var err error
+	app, err = serverapp.New(development)
+	if err != nil {
+		log.Fatalf("初始化失败: %v", err)
+	}
 
 	// 桌面端注入原生保存对话框；服务端模式下保持为空并使用浏览器下载。
 	savedialog.Pick = func(defaultName, ext string) (string, bool, error) {
@@ -78,66 +121,79 @@ func main() {
 		return path, true, err
 	}
 
+	server, err := app.Start(ctx)
+	if err != nil {
+		_ = app.Close()
+		log.Fatalf("无法启动本地 HTTP 服务（端口 %d）: %v", app.Port(), err)
+	}
 	go func() {
 		defer close(serverDone)
-		if err := app.Start(ctx); err != nil {
+		if err := <-server; err != nil {
 			log.Printf("HTTP 服务异常退出: %v", err)
 		}
 	}()
 
-	mainWindow := wailsApp.Window.NewWithOptions(desktopWindowOptions())
+	windowOptions := desktopWindowOptions(app.Port())
+	windowOptions.Hidden = startsInTray(launchArgs, launchPaths)
+	mainWindow = wailsApp.Window.NewWithOptions(windowOptions)
 
-	// 关闭窗口时隐藏到系统托盘，只有从托盘菜单退出才真正结束进程。
-	var quitting atomic.Bool
-	mainWindow.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
-		if quitting.Load() {
+	// Windows 的 WebView2 不会把外部拖入文件的字节暴露给 DOM，只能拿到文件路径。
+	// 因此桌面端统一走原生拖放路径，再复用“打开方式”的读取与导入逻辑。
+	mainWindow.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
+		paths := event.Context().DroppedFiles()
+		if len(paths) == 0 {
 			return
 		}
-		event.Cancel()
-		mainWindow.Hide()
+		log.Printf("检测到拖入 %d 个文件或文件夹", len(paths))
+		openwith.Push(paths...)
+		edit := false
+		if details := event.Context().DropTargetDetails(); details != nil && len(paths) == 1 {
+			_, edit = details.Attributes["data-edit-drop-target"]
+		}
+		notifyOpenPaths(mainWindow, edit)
 	})
 
-	trayMenu := application.NewMenu()
-	trayMenu.Add("显示主窗口").OnClick(func(*application.Context) {
-		mainWindow.Show().Focus()
-	})
-	trayMenu.AddSeparator()
-	trayMenu.Add("退出 Image Studio").OnClick(func(*application.Context) {
-		quitting.Store(true)
-		wailsApp.Quit()
-	})
-
-	tray := wailsApp.SystemTray.New()
-	tray.SetIcon(appIcon)
-	tray.SetTooltip("Image Studio")
-	tray.AttachWindow(mainWindow)
-	tray.SetMenu(trayMenu)
+	// 正式构建关闭窗口时隐藏到系统托盘，只有从托盘菜单退出才真正结束进程；开发环境直接退出。
+	if systemTrayEnabled {
+		setupSystemTray(wailsApp, mainWindow)
+	}
 
 	if err := wailsApp.Run(); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func desktopWindowOptions() application.WebviewWindowOptions {
+func startsInTray(args, paths []string) bool {
+	return systemTrayEnabled && len(paths) == 0 && slices.Contains(args, startInTrayArgument)
+}
+
+func notifyOpenPaths(window *application.WebviewWindow, edit bool) {
+	window.ExecJS(`window.dispatchEvent(new CustomEvent('image-studio:open-paths',{detail:{edit:` + strconv.FormatBool(edit) + `}}))`)
+}
+
+func desktopWindowOptions(apiPort int) application.WebviewWindowOptions {
 	// Windows uses COLORREF (BGR). These match the foreground, muted foreground and border of the workspace.
 	caption := uint32(0x151110)
 	activeText := uint32(0xf0eae9)
 	inactiveText := uint32(0x9d8d8a)
 	border := uint32(0x282423)
-	startURL := "/"
+	params := url.Values{"api-port": {strconv.Itoa(apiPort)}}
 	if runtime.GOOS == "windows" {
-		startURL = "/?native-titlebar=1"
+		params.Set("native-titlebar", "1")
+	}
+	if development {
+		params.Set("app-dev", "1")
 	}
 	return application.WebviewWindowOptions{
-		Title:            "Image Studio",
+		Title:            appName,
 		Width:            1440,
 		Height:           900,
 		MinWidth:         1080,
 		MinHeight:        700,
 		BackgroundColour: application.NewRGB(16, 17, 21),
-		// Windows exposes file and directory drops through WebView2's DOM events.
+		// Windows 通过 Wails 原生拖放事件提供文件路径（WebView2 不向 DOM 暴露拖入文件的字节）。
 		EnableFileDrop: runtime.GOOS == "windows",
-		URL:            startURL,
+		URL:            "/?" + params.Encode(),
 		Windows: application.WindowsWindow{
 			Theme: application.Dark,
 			CustomTheme: application.ThemeSettings{
@@ -146,6 +202,15 @@ func desktopWindowOptions() application.WebviewWindowOptions {
 			},
 		},
 	}
+}
+
+func developmentWebViewPath() string {
+	if development && runtime.GOOS == "windows" {
+		if cache, err := os.UserCacheDir(); err == nil {
+			return filepath.Join(cache, appName, "WebView2")
+		}
+	}
+	return ""
 }
 
 func useAppDirectory() {

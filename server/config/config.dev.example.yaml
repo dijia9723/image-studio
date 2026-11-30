@@ -1,0 +1,19 @@
+app:
+  name: Image Studio dev
+
+server:
+  host: 127.0.0.1
+  port: 19724
+  mode: debug
+
+storage:
+  database: server/data-dev/image-studio.db
+  images: server/data-dev/images
+
+generation:
+  cost_per_image: 10
+  openai_base_url: https://api.openai.com/v1
+  openai_api_key: ""
+  gemini_base_url: https://generativelanguage.googleapis.com/v1beta
+  gemini_api_key: ""
+  upstream_timeout: 30m
