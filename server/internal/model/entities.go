@@ -6,6 +6,13 @@ type HiddenModel struct {
 	ModelID int64 `gorm:"primaryKey;autoIncrement:false" json:"model_id"`
 }
 
+// OrderEntry 保存服务商或模型的拖拽排序。内置实体没有数据库行，也通过该表记录顺序。
+type OrderEntry struct {
+	Kind     string `json:"kind" gorm:"primaryKey;not null"`
+	EntityID int64  `json:"entity_id" gorm:"primaryKey;autoIncrement:false"`
+	Position int    `json:"position" gorm:"not null;default:0;index"`
+}
+
 type Provider struct {
 	ID                int64  `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name              string `json:"name" gorm:"not null"`

@@ -13,12 +13,14 @@ curl http://127.0.0.1:19724/api/health
 | 模块 | 常用接口 |
 | --- | --- |
 | 健康检查 | `GET /api/health` |
-| 服务商 | `GET/POST /api/providers`、`PUT/DELETE /api/providers/:id`、`POST /api/providers/:id/sync-models` |
-| 模型 | `GET/POST /api/models`、`PUT/DELETE /api/models/:id`、`PATCH /api/models/:id/visibility` |
+| 服务商 | `GET/POST /api/providers`、`PUT/DELETE /api/providers/:id`、`PUT /api/providers/order`、`POST /api/providers/:id/sync-models` |
+| 模型 | `GET/POST /api/models`、`PUT/DELETE /api/models/:id`、`PUT /api/models/order`、`PATCH /api/models/:id/visibility` |
 | 任务 | `GET/POST /api/tasks`、`GET/DELETE /api/tasks/:id`、`POST /api/tasks/:id/cancel`、`POST /api/tasks/:id/retry`、`POST /api/tasks/batch-edit` |
 | 图片 | `GET/POST /api/images`、`GET /api/images/:id/file`、`POST /api/images/export-preview`、`GET/POST /api/images/:id/export`、`POST /api/images/export-batch` |
 | 项目 | `GET/POST /api/projects`、`GET/POST /api/projects/:id/images`、`POST /api/projects/:id/images/import` |
 | 积分与订单 | `GET /api/credits`、`GET /api/credits/logs`、`POST /api/credits/redeem`、`GET /api/orders` |
+
+`PUT /api/models/order` 和 `PUT /api/providers/order` 接收 `{"ids":[...]}`，按数组顺序保存展示优先级，建议传入当前完整列表。模型列表先按服务商优先级分组，再按服务商内模型优先级排序；服务商列表按自身优先级返回。
 
 ## 本机 Codex 生图
 

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { GripVertical } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import ConfirmDialog from '@/components/ConfirmDialog'
@@ -52,6 +53,10 @@ export default function ModelsPanel() {
   const [busy, setBusy] = useState(false)
   const [syncingModels, setSyncingModels] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
+  const [draggingProviderId, setDraggingProviderId] = useState<number | null>(null)
+  const [dragOverProviderId, setDragOverProviderId] = useState<number | null>(null)
+  const [draggingModelId, setDraggingModelId] = useState<number | null>(null)
+  const [dragOverModelId, setDragOverModelId] = useState<number | null>(null)
   const selected = providers.find((item) => item.id === selectedId) ?? providers[0]
   const editedProvider = providers.find((item) => item.id === providerEditId)
   const hasSavedKey = editedProvider?.has_api_key && !editedProvider.image_api_automatic
@@ -101,6 +106,58 @@ export default function ModelsPanel() {
     try { await action() }
     catch (err) { toast.error(err instanceof Error ? err.message : '保存失败') }
     finally { setBusy(false) }
+  }
+
+  function reorderProviders(sourceId: number, targetId: number) {
+    if (busy || sourceId === targetId) return
+    const ids = providers.map((item) => item.id)
+    const from = ids.indexOf(sourceId)
+    const to = ids.indexOf(targetId)
+    if (from < 0 || to < 0) return
+    ids.splice(from, 1)
+    ids.splice(to, 0, sourceId)
+    const byId = new Map(providers.map((item) => [item.id, item]))
+    setProviders(ids.map((id) => byId.get(id)).filter((item): item is ProviderConfig => Boolean(item)))
+    void perform(async () => {
+      try {
+        await endpoints.providers.order(ids)
+        await refreshModels()
+      } catch (err) {
+        setProviders(await endpoints.providers.list())
+        await refreshModels()
+        throw err
+      }
+      toast.success('服务商顺序已保存')
+    })
+  }
+
+  function reorderModels(sourceId: number, targetId: number) {
+    if (busy || !selected || sourceId === targetId) return
+    const relatedIds = related.map((item) => item.id)
+    const from = relatedIds.indexOf(sourceId)
+    const to = relatedIds.indexOf(targetId)
+    if (from < 0 || to < 0) return
+    relatedIds.splice(from, 1)
+    relatedIds.splice(to, 0, sourceId)
+
+    const relatedSet = new Set(relatedIds)
+    const order = models.map((item) => item.id)
+    let cursor = 0
+    for (let index = 0; index < order.length; index += 1) {
+      if (relatedSet.has(order[index])) order[index] = relatedIds[cursor++]
+    }
+    const byId = new Map(models.map((item) => [item.id, item]))
+    update({ models: order.map((id) => byId.get(id)).filter((item): item is ModelConfig => Boolean(item)) })
+    void perform(async () => {
+      try {
+        await endpoints.models.order(order)
+        await refreshModels()
+      } catch (err) {
+        await refreshModels()
+        throw err
+      }
+      toast.success('模型顺序已保存')
+    })
   }
 
   function saveProvider(event: FormEvent, form: ProviderInput) {
@@ -179,9 +236,31 @@ export default function ModelsPanel() {
               const active = item.id === selected?.id && !providerForm
               return (
                 <Button key={item.id} disabled={busy} type="button" variant="outline" aria-pressed={active}
+                  draggable={!busy} title="拖拽排序"
+                  onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; setDraggingProviderId(item.id) }}
+                  onDragOver={(event) => {
+                    if (draggingProviderId === null || draggingProviderId === item.id) return
+                    event.preventDefault()
+                    setDragOverProviderId(item.id)
+                  }}
+                  onDragLeave={(event) => {
+                    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+                    setDragOverProviderId((current) => current === item.id ? null : current)
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault()
+                    const sourceId = draggingProviderId
+                    setDraggingProviderId(null)
+                    setDragOverProviderId(null)
+                    if (sourceId !== null) reorderProviders(sourceId, item.id)
+                  }}
+                  onDragEnd={() => { setDraggingProviderId(null); setDragOverProviderId(null) }}
                   onClick={() => { setSelectedId(item.id); setProviderForm(null); setModelForm(null) }}
-                  className={cn('h-auto w-full flex-col items-start justify-start gap-0 p-2.5 text-left whitespace-normal', active && 'border-primary bg-primary/10')}>
-                  <span className="block truncate text-xs font-medium">{item.name}</span>
+                  className={cn('h-auto w-full flex-col items-start justify-start gap-0 p-2.5 text-left whitespace-normal', !busy && 'cursor-grab active:cursor-grabbing', active && 'border-primary bg-primary/10', draggingProviderId === item.id && 'opacity-60', dragOverProviderId === item.id && 'border-primary')}>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <GripVertical className="size-3 shrink-0 text-muted-foreground" />
+                    <span className="block truncate text-xs font-medium">{item.name}</span>
+                  </span>
                   <span className="mt-1 block truncate text-[11px] font-normal text-muted-foreground">{models.filter((model) => model.provider_id === item.id).length} 个模型 · {item.builtin ? '内置' : item.protocol === 'codex' && item.available && !item.image_api_base_url ? '已检测到 CLI' : item.available ? '已配置' : '待配置'}</span>
                 </Button>
               )
@@ -263,11 +342,36 @@ export default function ModelsPanel() {
               <div className="space-y-2">
                 {related.length === 0 && <p className="rounded-md border border-dashed border-border p-3 text-xs text-muted-foreground">该服务商下还没有模型</p>}
                 {related.map((item) => (
-                  <div key={item.id} className={cn('flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/30 p-3', item.visible === false && 'opacity-60')}>
-                    <div className="min-w-0">
-                      <p className="break-words text-xs font-medium">{item.name}{item.visible === false && <span className="ml-2 text-[10px] font-normal text-muted-foreground">已隐藏</span>}</p>
-                      <p className="mt-1 break-all text-[11px] text-muted-foreground">{item.remote_model} · {item.credit_cost} 积分/张{item.supports_edit ? ' · 可编辑' : ''}{item.supports_gif ? ' · GIF' : ''}</p>
-                      {selectedLocal && !selected.image_api_base_url && item.remote_model !== protocols.codex.model && <p className="mt-1 text-[11px] text-muted-foreground">配置支持此型号的 GPT Image API 后可在工作台使用</p>}
+                  <div key={item.id}
+                    onDragOver={(event) => {
+                      if (draggingModelId === null || draggingModelId === item.id) return
+                      event.preventDefault()
+                      setDragOverModelId(item.id)
+                    }}
+                    onDragLeave={(event) => {
+                      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+                      setDragOverModelId((current) => current === item.id ? null : current)
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault()
+                      const sourceId = draggingModelId
+                      setDraggingModelId(null)
+                      setDragOverModelId(null)
+                      if (sourceId !== null) reorderModels(sourceId, item.id)
+                    }}
+                    className={cn('flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/30 p-3', item.visible === false && 'opacity-60', draggingModelId === item.id && 'opacity-40', dragOverModelId === item.id && 'border-primary')}>
+                    <div className="flex min-w-0 items-start gap-2">
+                      <span aria-label="拖拽排序" title="拖拽排序" draggable={!busy}
+                        onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; setDraggingModelId(item.id) }}
+                        onDragEnd={() => { setDraggingModelId(null); setDragOverModelId(null) }}
+                        className={cn('mt-0.5 inline-flex shrink-0 text-muted-foreground', !busy && 'cursor-grab active:cursor-grabbing')}>
+                        <GripVertical className="size-3.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="break-words text-xs font-medium">{item.name}{item.visible === false && <span className="ml-2 text-[10px] font-normal text-muted-foreground">已隐藏</span>}</p>
+                        <p className="mt-1 break-all text-[11px] text-muted-foreground">{item.remote_model} · {item.credit_cost} 积分/张{item.supports_edit ? ' · 可编辑' : ''}{item.supports_gif ? ' · GIF' : ''}</p>
+                        {selectedLocal && !selected.image_api_base_url && item.remote_model !== protocols.codex.model && <p className="mt-1 text-[11px] text-muted-foreground">配置支持此型号的 GPT Image API 后可在工作台使用</p>}
+                      </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
                       <div className="flex items-center gap-1.5">

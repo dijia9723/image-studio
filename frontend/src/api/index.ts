@@ -251,6 +251,7 @@ export const endpoints = {
   providers: {
     list: () => requestApi.get<ProviderConfig[]>('/api/providers'),
     create: (body: ProviderInput) => requestApi.post<ProviderConfig>('/api/providers', body),
+    order: (ids: number[]) => request<null>('/api/providers/order', { method: 'PUT', body: JSON.stringify({ ids }) }),
     syncModels: (id: number) => requestApi.post<{ added: number }>(`/api/providers/${id}/sync-models`),
     update: (id: number, body: ProviderInput) => request<ProviderConfig>(`/api/providers/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
     remove: (id: number) => requestApi.delete<null>(`/api/providers/${id}`),
@@ -258,6 +259,7 @@ export const endpoints = {
   models: {
     list: () => requestApi.get<ModelConfig[]>('/api/models'),
     create: (body: ModelInput) => requestApi.post<ModelConfig>('/api/models', body),
+    order: (ids: number[]) => request<null>('/api/models/order', { method: 'PUT', body: JSON.stringify({ ids }) }),
     update: (id: number, body: ModelInput) => request<ModelConfig>(`/api/models/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
     setVisibility: (id: number, visible: boolean) => request<ModelConfig>(`/api/models/${id}/visibility`, { method: 'PATCH', body: JSON.stringify({ visible }) }),
     remove: (id: number) => requestApi.delete<null>(`/api/models/${id}`),

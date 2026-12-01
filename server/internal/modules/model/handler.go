@@ -58,6 +58,14 @@ func (h *Handler) SetVisibility(c *gin.Context) {
 	modelResponse(c, item, err)
 }
 
+func (h *Handler) Reorder(c *gin.Context) {
+	ids, ok := reorderIDs(c)
+	if !ok {
+		return
+	}
+	modelResponse(c, nil, h.service.Reorder(c.Request.Context(), ids))
+}
+
 func (h *Handler) ListProviders(c *gin.Context) {
 	items, err := h.service.ListProviders(c.Request.Context())
 	modelResponse(c, items, err)
@@ -84,11 +92,31 @@ func (h *Handler) DeleteProvider(c *gin.Context) {
 	}
 }
 
+func (h *Handler) ReorderProviders(c *gin.Context) {
+	ids, ok := reorderIDs(c)
+	if !ok {
+		return
+	}
+	modelResponse(c, nil, h.service.ReorderProviders(c.Request.Context(), ids))
+}
+
 func (h *Handler) SyncProviderModels(c *gin.Context) {
 	if id, ok := configurationID(c, false); ok {
 		result, err := h.service.SyncProviderModels(c.Request.Context(), id)
 		modelResponse(c, result, err)
 	}
+}
+
+func reorderIDs(c *gin.Context) ([]int64, bool) {
+	var input struct {
+		IDs []int64 `json:"ids"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	if err := c.ShouldBindJSON(&input); err != nil {
+		response.Fail(c, errcode.InvalidParam)
+		return nil, false
+	}
+	return input.IDs, true
 }
 
 func configurationID(c *gin.Context, allowCreate bool) (int64, bool) {

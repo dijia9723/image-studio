@@ -68,10 +68,15 @@ func (s *Service) SyncProviderModels(ctx context.Context, id int64) (ModelSyncRe
 				})
 			}
 		}
-		if len(added) > 0 {
-			if err := tx.CreateInBatches(&added, 50).Error; err != nil {
+		createdIDs := make([]int64, 0, len(added))
+		for index := range added {
+			if err := tx.Create(&added[index]).Error; err != nil {
 				return err
 			}
+			createdIDs = append(createdIDs, added[index].ID)
+		}
+		if err := placeFirst(tx, orderKindModel, createdIDs); err != nil {
+			return err
 		}
 		result.Added = len(added)
 		return nil
@@ -98,10 +103,16 @@ func (s *Service) ListProviders(ctx context.Context) ([]model.Provider, error) {
 	if err := s.db.WithContext(ctx).Order("id DESC").Find(&items).Error; err != nil {
 		return nil, err
 	}
+	positions, err := s.orderPositions(ctx, orderKindProvider)
+	if err != nil {
+		return nil, err
+	}
 	for i := range items {
 		items[i] = s.describeProvider(items[i])
 	}
-	return append(items, s.builtins...), nil
+	result := append(items, s.builtins...)
+	sortProvidersByPosition(result, positions)
+	return result, nil
 }
 
 func (s *Service) SaveProvider(ctx context.Context, id int64, input ProviderInput) (model.Provider, error) {
@@ -144,7 +155,10 @@ func (s *Service) SaveProvider(ctx context.Context, id int64, input ProviderInpu
 		if id == 0 {
 			item.CreatedAt = time.Now().Format(time.RFC3339Nano)
 			if item.Protocol != Codex {
-				return tx.Create(&item).Error
+				if err := tx.Create(&item).Error; err != nil {
+					return err
+				}
+				return placeFirst(tx, orderKindProvider, []int64{item.ID})
 			}
 			var count int64
 			if err := tx.Model(&model.Provider{}).Where("protocol = ?", Codex).Count(&count).Error; err != nil {
@@ -156,10 +170,17 @@ func (s *Service) SaveProvider(ctx context.Context, id int64, input ProviderInpu
 			if err := tx.Create(&item).Error; err != nil {
 				return err
 			}
-			return tx.Create(&model.Model{
+			if err := placeFirst(tx, orderKindProvider, []int64{item.ID}); err != nil {
+				return err
+			}
+			created := model.Model{
 				ProviderID: &item.ID, Name: codex.ModelName, RemoteModel: codex.ModelID,
 				SupportsEdit: true, Visible: true, CreatedAt: item.CreatedAt,
-			}).Error
+			}
+			if err := tx.Create(&created).Error; err != nil {
+				return err
+			}
+			return placeFirst(tx, orderKindModel, []int64{created.ID})
 		}
 		if item.Protocol != previous.Protocol || item.BaseURL != previous.BaseURL || item.APIKey != previous.APIKey {
 			models := tx.Model(&model.Model{}).Select("id").Where("provider_id = ?", id)
@@ -184,7 +205,10 @@ func (s *Service) DeleteProvider(ctx context.Context, id int64) error {
 		if count > 0 {
 			return ErrProviderHasModels
 		}
-		return deleteRecord(tx, &model.Provider{}, id)
+		if err := deleteRecord(tx, &model.Provider{}, id); err != nil {
+			return err
+		}
+		return deleteOrderEntry(tx, orderKindProvider, id)
 	})
 }
 

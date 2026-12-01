@@ -71,7 +71,13 @@ func (s *Service) VisibleCodexImageModels(ctx context.Context) ([]model.Model, e
 		Order("id").Find(&items).Error; err != nil {
 		return nil, err
 	}
-	return s.describeModels(items), nil
+	positions, err := s.orderPositions(ctx, orderKindModel)
+	if err != nil {
+		return nil, err
+	}
+	items = s.describeModels(items)
+	sortModelsByPosition(items, positions, nil)
+	return items, nil
 }
 
 type Input struct {
@@ -97,10 +103,20 @@ func (s *Service) List(ctx context.Context) ([]model.Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	positions, err := s.orderPositions(ctx, orderKindModel)
+	if err != nil {
+		return nil, err
+	}
+	providerRanks, err := s.providerRanks(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for i := range presets {
 		presets[i].Visible = !hidden[presets[i].ID]
 	}
-	return append(s.describeModels(items), presets...), nil
+	result := append(s.describeModels(items), presets...)
+	sortModelsByPosition(result, positions, providerRanks)
+	return result, nil
 }
 
 func (s *Service) describeModels(items []model.Model) []model.Model {
@@ -244,7 +260,10 @@ func (s *Service) Save(ctx context.Context, id int64, input Input) (model.Model,
 		if id == 0 {
 			item.Visible = true
 			item.CreatedAt = time.Now().Format(time.RFC3339Nano)
-			return tx.Omit("Connection").Create(&item).Error
+			if err := tx.Omit("Connection").Create(&item).Error; err != nil {
+				return err
+			}
+			return placeFirst(tx, orderKindModel, []int64{item.ID})
 		}
 		return tx.Omit("Connection").Save(&item).Error
 	})
@@ -292,8 +311,13 @@ func resolveProvider(tx *gorm.DB, item model.Model, input Input) (model.Provider
 		return provider, err
 	}
 	provider.CreatedAt = time.Now().Format(time.RFC3339Nano)
-	err := tx.Create(&provider).Error
-	return provider, err
+	if err := tx.Create(&provider).Error; err != nil {
+		return provider, err
+	}
+	if err := placeFirst(tx, orderKindProvider, []int64{provider.ID}); err != nil {
+		return provider, err
+	}
+	return provider, nil
 }
 
 func (s *Service) SetVisible(ctx context.Context, id int64, visible bool) (model.Model, error) {
@@ -341,7 +365,10 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 		if err := ensureIdle(tx.Where("model_id = ?", id)); err != nil {
 			return err
 		}
-		return deleteRecord(tx, &model.Model{}, id)
+		if err := deleteRecord(tx, &model.Model{}, id); err != nil {
+			return err
+		}
+		return deleteOrderEntry(tx, orderKindModel, id)
 	})
 }
 

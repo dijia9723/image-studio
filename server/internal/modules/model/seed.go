@@ -95,11 +95,15 @@ func (s *Service) seedProvider(ctx context.Context, spec seedProvider) error {
 		if err := db.Create(&provider).Error; err != nil {
 			return err
 		}
+		if err := placeFirst(db, orderKindProvider, []int64{provider.ID}); err != nil {
+			return err
+		}
 	} else if err != nil {
 		return err
 	}
 
 	now := time.Now().Format(time.RFC3339Nano)
+	createdIDs := make([]int64, 0, len(spec.models))
 	for _, entry := range spec.models {
 		var count int64
 		if err := db.Model(&model.Model{}).
@@ -118,8 +122,9 @@ func (s *Service) seedProvider(ctx context.Context, spec seedProvider) error {
 		if err := db.Create(&item).Error; err != nil {
 			return err
 		}
+		createdIDs = append(createdIDs, item.ID)
 	}
-	return nil
+	return placeFirst(db, orderKindModel, createdIDs)
 }
 
 func hostOf(raw string) string {

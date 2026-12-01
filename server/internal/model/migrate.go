@@ -15,7 +15,7 @@ type dataMigration struct {
 }
 
 func Migrate(db *gorm.DB) error {
-	if err := db.AutoMigrate(&Provider{}, &Model{}, &HiddenModel{}, &Task{}, &TaskImage{}, &TaskInput{}, &TaskExchange{}, &Image{}, &CreditAccount{}, &CreditLog{}, &RedeemCode{}, &Order{}, &Project{}, &ProjectImage{}, &dataMigration{}); err != nil {
+	if err := db.AutoMigrate(&Provider{}, &Model{}, &HiddenModel{}, &OrderEntry{}, &Task{}, &TaskImage{}, &TaskInput{}, &TaskExchange{}, &Image{}, &CreditAccount{}, &CreditLog{}, &RedeemCode{}, &Order{}, &Project{}, &ProjectImage{}, &dataMigration{}); err != nil {
 		return err
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
