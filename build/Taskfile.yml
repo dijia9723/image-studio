@@ -237,6 +237,11 @@ tasks:
     cmds:
       - go build -o "{{.BIN_DIR}}/{{.APP_NAME}}-server{{exeExt}}" ./server/cmd/server
 
+  build:cli:
+    summary: 构建供其他 Agent 调用生图接口的命令行工具
+    cmds:
+      - go build -o "{{.BIN_DIR}}/{{.APP_NAME}}-cli{{exeExt}}" ./server/cmd/cli
+
   run:server:
     summary: 构建并运行 Gin 服务端
     deps:

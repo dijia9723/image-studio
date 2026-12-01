@@ -59,6 +59,11 @@ tasks:
     cmds:
       - task: common:run:server
 
+  build:cli:
+    summary: Builds the Agent CLI that exposes image generation
+    cmds:
+      - task: common:build:cli
+
   build:docker:
     summary: Builds a Docker image for server mode deployment
     cmds:

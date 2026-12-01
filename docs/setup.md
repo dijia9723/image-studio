@@ -70,6 +70,7 @@ go build -o bin/ ./server/cmd/server
 
 - 在 Windows AMD64 上，默认输出为 `bin/image-studio-amd64-installer.exe`。构建脚本会按需准备 NSIS，默认按当前用户安装到 `%LOCALAPPDATA%\Programs\Image Studio`。
 - 首次安装会创建 `server/config/config.yaml` 和图片目录。覆盖升级保留现有配置和 `server/data`。卸载时可选择是否一并删除数据，默认保留。
+- 安装时会同时安装 Agent CLI `image-studio-cli.exe`，并把安装目录写入 PATH：按用户安装写入当前用户 PATH，按机器安装写入系统 PATH。卸载时会移除该条目。
 - 安装向导可以注册常见图片格式的打开方式。正式版关闭窗口后驻留系统托盘，可以用托盘菜单退出应用。
 - 如需全机安装，执行 `wails3 task package INSTALL_SCOPE=machine`。全机安装需要管理员权限，并需要保证使用应用的用户可以写入数据目录。
 

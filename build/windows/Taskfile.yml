@@ -112,6 +112,17 @@ tasks:
       FORMAT: '{{.FORMAT | default "nsis"}}'
       INSTALL_SCOPE: '{{.INSTALL_SCOPE | default "user"}}'
 
+  build:agent-cli:
+    summary: Builds the Agent CLI for the same Windows architecture as the app
+    internal: true
+    dir: '{{.ROOT_DIR}}'
+    cmds:
+      - go build -o "{{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}}-cli.exe" ./server/cmd/cli
+    env:
+      GOOS: windows
+      GOARCH: '{{.ARCH | default ARCH}}'
+      CGO_ENABLED: '0'
+
   generate:icon:
     summary: Generates the Image Studio Windows icon from the shared app logo
     dir: build
@@ -144,6 +155,9 @@ tasks:
       - task: build
         vars:
           DEV: 'false'
+      - task: build:agent-cli
+        vars:
+          ARCH: '{{.ARCH}}'
       - task: setup:nsis
     preconditions:
       - sh: '[ "{{.INSTALL_SCOPE}}" = "user" ] || [ "{{.INSTALL_SCOPE}}" = "machine" ]'

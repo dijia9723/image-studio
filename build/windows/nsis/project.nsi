@@ -34,6 +34,33 @@ Unicode true
 ## Include the wails tools
 ####
 !include "wails_tools.nsh"
+!include "StrFunc.nsh"
+!include "WinMessages.nsh"
+
+${StrStr}
+${UnStrStr}
+
+!define PRODUCT_CLI_EXECUTABLE "${INFO_PROJECTNAME}-cli.exe"
+
+; PATH 写入位置随安装范围变化，避免普通用户安装时请求管理员权限。
+!if "${WAILS_INSTALL_SCOPE}" == "user"
+    !define PATH_REG_ROOT HKCU
+    !define PATH_REG_KEY "Environment"
+!else
+    !define PATH_REG_ROOT HKLM
+    !define PATH_REG_KEY "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+!endif
+
+Var OldInstallDir
+Var PathEntry
+Var PathValue
+Var PathRest
+Var PathSeg
+Var PathResult
+Var PathSep
+Var PathLen
+Var PathSepLen
+Var PathFound
 
 !define WAILS_WIN10_REQUIRED "需要 Windows 10 或更高版本才能安装。"
 !define WAILS_ARCHITECTURE_NOT_SUPPORTED "此安装包不支持当前系统架构。支持的架构为 ${ARCH}。"
@@ -108,18 +135,151 @@ Function .onInit
        StrCpy $SelectedImageFormats ${ALL_IMAGE_FORMATS}
    ${EndIf}
 
-   ; 覆盖升级：仅在未用 /D 指定目录时，沿用上一次选择的安装目录。
+   ; 覆盖升级：记录旧安装目录，用于迁移 PATH 条目；仅在未用 /D 指定目录时沿用旧目录。
+   ReadRegStr $OldInstallDir SHCTX "${UNINST_KEY}" "InstallLocation"
    !if "${WAILS_INSTALL_SCOPE}" == "user"
        StrCpy $1 "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
    !else
        StrCpy $1 "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
    !endif
    ${If} $INSTDIR == $1
-       ReadRegStr $0 SHCTX "${UNINST_KEY}" "InstallLocation"
-       ${If} $0 != ""
-           StrCpy $INSTDIR $0
+       ${If} $OldInstallDir != ""
+           StrCpy $INSTDIR $OldInstallDir
        ${EndIf}
    ${EndIf}
+FunctionEnd
+
+Function NotifyEnvironmentChange
+    System::Call 'user32::SendMessageTimeoutW(i ${HWND_BROADCAST}, i ${WM_SETTINGCHANGE}, i 0, w "Environment", i 2, i 5000, p 0)'
+FunctionEnd
+
+Function un.NotifyEnvironmentChange
+    System::Call 'user32::SendMessageTimeoutW(i ${HWND_BROADCAST}, i ${WM_SETTINGCHANGE}, i 0, w "Environment", i 2, i 5000, p 0)'
+FunctionEnd
+
+; 将 $PathEntry 追加到 PATH；已存在时保持不变。
+Function AddPathEntry
+    ReadRegStr $PathValue ${PATH_REG_ROOT} "${PATH_REG_KEY}" "Path"
+    StrCmp $PathValue "" add_path_empty
+
+    StrCpy $PathRest $PathValue
+    StrCpy $PathFound 0
+add_path_scan:
+    StrCmp $PathRest "" add_path_scan_done
+    ${StrStr} $PathSep $PathRest ";"
+    StrCmp $PathSep "" add_path_last
+    StrLen $PathLen $PathRest
+    StrLen $PathSepLen $PathSep
+    IntOp $PathLen $PathLen - $PathSepLen
+    StrCpy $PathSeg $PathRest $PathLen
+    IntOp $PathLen $PathLen + 1
+    StrCpy $PathRest $PathRest "" $PathLen
+    Goto add_path_check
+add_path_last:
+    StrCpy $PathSeg $PathRest
+    StrCpy $PathRest ""
+add_path_check:
+    StrCmp $PathSeg "$PathEntry" 0 add_path_scan
+    StrCpy $PathFound 1
+
+add_path_scan_done:
+    StrCmp $PathFound 1 0 add_path_append
+    Return
+
+add_path_append:
+    StrCpy $PathValue "$PathValue;$PathEntry"
+add_path_write:
+    WriteRegExpandStr ${PATH_REG_ROOT} "${PATH_REG_KEY}" "Path" "$PathValue"
+    Call NotifyEnvironmentChange
+    Return
+
+add_path_empty:
+    StrCpy $PathValue "$PathEntry"
+    Goto add_path_write
+FunctionEnd
+
+; 升级更换安装目录时，从 PATH 中移除旧目录。
+Function RemovePathEntry
+    ReadRegStr $PathValue ${PATH_REG_ROOT} "${PATH_REG_KEY}" "Path"
+    StrCmp $PathValue "" remove_inst_path_done
+
+    StrCpy $PathRest $PathValue
+    StrCpy $PathResult ""
+remove_inst_path_scan:
+    StrCmp $PathRest "" remove_inst_path_write
+    ${StrStr} $PathSep $PathRest ";"
+    StrCmp $PathSep "" remove_inst_path_last
+    StrLen $PathLen $PathRest
+    StrLen $PathSepLen $PathSep
+    IntOp $PathLen $PathLen - $PathSepLen
+    StrCpy $PathSeg $PathRest $PathLen
+    IntOp $PathLen $PathLen + 1
+    StrCpy $PathRest $PathRest "" $PathLen
+    Goto remove_inst_path_check
+remove_inst_path_last:
+    StrCpy $PathSeg $PathRest
+    StrCpy $PathRest ""
+remove_inst_path_check:
+    StrCmp $PathSeg "" remove_inst_path_scan
+    StrCmp $PathSeg "$PathEntry" 0 remove_inst_path_keep
+    Goto remove_inst_path_scan
+
+remove_inst_path_keep:
+    StrCmp $PathResult "" 0 remove_inst_path_append
+    StrCpy $PathResult "$PathSeg"
+    Goto remove_inst_path_scan
+remove_inst_path_append:
+    StrCpy $PathResult "$PathResult;$PathSeg"
+    Goto remove_inst_path_scan
+
+remove_inst_path_write:
+    StrCmp $PathResult "$PathValue" remove_inst_path_done
+    WriteRegExpandStr ${PATH_REG_ROOT} "${PATH_REG_KEY}" "Path" "$PathResult"
+    Call NotifyEnvironmentChange
+remove_inst_path_done:
+    Return
+FunctionEnd
+
+; 从 PATH 中移除所有与 $PathEntry 完全相同的分段。
+Function un.RemovePathEntry
+    ReadRegStr $PathValue ${PATH_REG_ROOT} "${PATH_REG_KEY}" "Path"
+    StrCmp $PathValue "" remove_path_done
+
+    StrCpy $PathRest $PathValue
+    StrCpy $PathResult ""
+remove_path_scan:
+    StrCmp $PathRest "" remove_path_write
+    ${UnStrStr} $PathSep $PathRest ";"
+    StrCmp $PathSep "" remove_path_last
+    StrLen $PathLen $PathRest
+    StrLen $PathSepLen $PathSep
+    IntOp $PathLen $PathLen - $PathSepLen
+    StrCpy $PathSeg $PathRest $PathLen
+    IntOp $PathLen $PathLen + 1
+    StrCpy $PathRest $PathRest "" $PathLen
+    Goto remove_path_check
+remove_path_last:
+    StrCpy $PathSeg $PathRest
+    StrCpy $PathRest ""
+remove_path_check:
+    StrCmp $PathSeg "" remove_path_scan
+    StrCmp $PathSeg "$PathEntry" 0 remove_path_keep
+    Goto remove_path_scan
+
+remove_path_keep:
+    StrCmp $PathResult "" 0 remove_path_append
+    StrCpy $PathResult "$PathSeg"
+    Goto remove_path_scan
+remove_path_append:
+    StrCpy $PathResult "$PathResult;$PathSeg"
+    Goto remove_path_scan
+
+remove_path_write:
+    StrCmp $PathResult "$PathValue" remove_path_done
+    WriteRegExpandStr ${PATH_REG_ROOT} "${PATH_REG_KEY}" "Path" "$PathResult"
+    Call un.NotifyEnvironmentChange
+remove_path_done:
+    Return
 FunctionEnd
 
 Section
@@ -130,6 +290,17 @@ Section
     SetOutPath $INSTDIR
     
     !insertmacro wails.files
+
+    ; Agent CLI 随应用安装，并默认把安装目录加入 PATH。
+    File "/oname=${PRODUCT_CLI_EXECUTABLE}" "..\..\..\bin\image-studio-cli.exe"
+
+    StrCmp $OldInstallDir "" cli_path_update
+    StrCmp $OldInstallDir "$INSTDIR" cli_path_update
+    StrCpy $PathEntry "$OldInstallDir"
+    Call RemovePathEntry
+cli_path_update:
+    StrCpy $PathEntry "$INSTDIR"
+    Call AddPathEntry
 
     ; 安装配置模板与项目说明。升级时更新模板，但不覆盖用户已有的 config.yaml。
     SetOutPath "$INSTDIR\server\config"
@@ -172,6 +343,10 @@ Section "uninstall"
         DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ImageStudio"
     autostartDone:
 
+    ; 从 PATH 移除安装目录，避免卸载后残留无效命令。
+    StrCpy $PathEntry "$INSTDIR"
+    Call un.RemovePathEntry
+
     ; 默认保留配置和图片数据；仅在用户明确确认时删除。静默卸载自动保留。
     IfFileExists "$INSTDIR\server\data\*.*" 0 dataKept
         MessageBox MB_YESNO|MB_ICONQUESTION "是否同时删除本地配置和图片数据？$\r$\n选择“否”将保留，重新安装后可以继续使用。" /SD IDNO IDYES deleteData
@@ -185,6 +360,7 @@ Section "uninstall"
 
     ; 只删除程序文件，保留用户配置与数据目录。
     Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    Delete "$INSTDIR\${PRODUCT_CLI_EXECUTABLE}"
     Delete "$INSTDIR\README.md"
     Delete "$INSTDIR\server\config\config.example.yaml"
 

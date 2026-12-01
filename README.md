@@ -79,6 +79,7 @@
 - **连接模型**：支持 OpenAI GPT Image、Gemini、DashScope 原生（Qwen / 万相）、OpenAI 兼容接口，以及本机 Codex。
 - **整理与导出**：查看导入和生成的图片，按项目归档，预览导出效果，支持单张和批量导出。
 - **任务与灵感**：查看任务进度、取消排队任务、重试失败任务，也可以从灵感中心把第三方示例提示词带入工作台。
+- **Agent CLI**：Windows 安装版会把 `image-studio-cli` 加入 PATH，其他 Agent 可以直接调用生图、编辑和任务查询能力。
 
 ---
 
@@ -240,6 +241,8 @@ image-studio/
 │   │   └── lib/               # 工具库 & API 客户端
 │   └── public/                # 静态资源
 ├── build/                     # 各平台构建资源（Wails）
+├── .trae/skills/image-studio/ # TRAE 自动加载的生图技能
+├── skills/image-studio/       # 可直接交给 Codex 等工具的独立技能
 └── docs/                      # 文档（setup.md / api.md）
 ```
 
@@ -262,6 +265,8 @@ image-studio/
 | --- | --- |
 | 端口、配置、数据目录、构建和 Windows 安装 | [运行与配置](docs/setup.md) |
 | HTTP API 与本机 Codex 生图接口 | [API 概览](docs/api.md) |
+| 让其他 Agent 调用生图 CLI | [可交给 Codex 的独立技能](skills/image-studio/SKILL.md) |
+| TRAE 自动加载的生图技能 | [.trae 技能入口](.trae/skills/image-studio/SKILL.md) |
 | 开发、验证、提交 Issue 或 PR | [贡献指南](CONTRIBUTING.md) |
 | 私下报告漏洞 | [安全政策](SECURITY.md) |
 
