@@ -1,0 +1,22 @@
+name: 功能建议 / Feature request
+description: 建议一个可改善工作流程的改动 / Suggest an improvement
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: 使用场景 / Use case
+      description: 你想完成什么，现有流程遇到了什么困难？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望结果 / Proposed behavior
+      description: 请描述改动后希望实现的效果。
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 其他信息 / Additional context
+      description: 可以补充替代方案、示意图或相关 Issue。

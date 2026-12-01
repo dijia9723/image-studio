@@ -11,3 +11,9 @@ server/config/config.yaml
 server/config/config.dev.yaml
 server/data/
 server/data-dev/
+
+# Local environment files. Keep example templates shareable.
+.env
+.env.*
+!.env.example
+!.env.*.example

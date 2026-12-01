@@ -1,0 +1,32 @@
+name: Bug 报告 / Bug report
+description: 报告可复现的问题 / Report a reproducible problem
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先搜索已有 Issue，并对日志和截图脱敏。安全问题请参阅[安全政策](https://github.com/dijia9723/image-studio/blob/main/SECURITY.md)。
+        Search existing issues and redact sensitive information. For security concerns, follow the [security policy](https://github.com/dijia9723/image-studio/blob/main/SECURITY.md).
+  - type: input
+    id: environment
+    attributes:
+      label: 版本和环境 / Version and environment
+      description: 提供版本或提交号、操作系统和运行方式（桌面版、Vite 或独立 API）。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      description: 如果与模型有关，请提供服务商类型和模型 ID。
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 实际结果与预期结果 / Actual and expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 脱敏日志或截图 / Sanitized logs or screenshots
