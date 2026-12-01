@@ -86,6 +86,12 @@
     background-size: 200% 100%;
     animation: shimmer 1.5s infinite linear;
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton-img {
+      animation: none;
+    }
+  }
 }
 
 @keyframes shimmer {

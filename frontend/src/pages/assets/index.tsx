@@ -4,6 +4,8 @@ import { toast } from 'sonner'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import ExportDialog from '@/components/ExportDialog'
 import Icon from '@/components/Icon'
+import ImageContextMenu from '@/components/ImageContextMenu'
+import LoadingImage, { ImageLoading } from '@/components/LoadingImage'
 import { PageShell, Search } from '@/components/PageShell'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -27,6 +29,7 @@ const TABS = [
 
 type TabKey = (typeof TABS)[number]['key']
 const PROJECT_PAGE_SIZE = 24
+const assetGridClass = 'grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4'
 
 function withinDays(value: string, days: number) {
   const time = new Date(value).getTime()
@@ -56,15 +59,18 @@ function AssetCard({
   return (
     <Card className="group gap-0 overflow-hidden py-0">
       <div className="relative overflow-hidden">
-        <button type="button" onClick={() => onPreview(item.id)} className="block w-full cursor-zoom-in" aria-label={`预览 ${item.prompt || item.file_name}`}>
-          <img
-            src={imageFileUrl(item.id)}
-            className="aspect-[4/5] w-full object-cover transition duration-300 group-hover:scale-[1.02]"
-            alt={item.prompt || item.file_name}
-            loading="lazy"
-            draggable={false}
-          />
-        </button>
+        <ImageContextMenu imageId={item.id} onDelete={onDelete}>
+          <button type="button" onClick={() => onPreview(item.id)} className="block w-full cursor-zoom-in" aria-label={`预览 ${item.prompt || item.file_name}`}>
+            <LoadingImage
+              src={imageFileUrl(item.id)}
+              className="aspect-[4/5] w-full"
+              imageClassName="size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+              alt={item.prompt || item.file_name}
+              loading="lazy"
+              draggable={false}
+            />
+          </button>
+        </ImageContextMenu>
         <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-end gap-1 bg-gradient-to-t from-black/75 p-2 pt-6 transition md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
           <Select value="" onValueChange={(value) => onAddToProject(Number(value), item.id)}>
             <SelectTrigger
@@ -234,8 +240,9 @@ export default function AssetsPage() {
 
   const removeImage = async (id: number) => {
     try {
-      await endpoints.images.remove(id)
+      await useStudioStore.getState().removeImage(id)
       setImages((current) => current.filter((item) => item.id !== id))
+      setPreview((current) => current?.id === id ? null : current)
       toast.success('图片已删除')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '删除失败')
@@ -280,14 +287,22 @@ export default function AssetsPage() {
       </Tabs>
 
       {loading ? (
-        <p className="py-16 text-center text-[11px] text-muted-foreground">正在加载素材…</p>
+        <div role="status" className={assetGridClass}>
+          <span className="sr-only">正在加载素材…</span>
+          {Array.from({ length: 4 }, (_, index) => (
+            <Card key={index} className="gap-0 overflow-hidden py-0">
+              <ImageLoading className="aspect-[4/5]" />
+              <div aria-hidden="true" className="h-14" />
+            </Card>
+          ))}
+        </div>
       ) : filtered.length === 0 ? (
         <div className="grid place-items-center rounded-lg border border-dashed border-border py-20 text-muted-foreground">
           <Icon name="image" size={28} />
           <p className="mt-3 text-[11px]">{images.length === 0 ? '还没有生成图片，去工作台创建第一个任务' : '没有匹配的图片'}</p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4">
+        <div className={assetGridClass}>
           {filtered.map((item) => (
             <AssetCard
               key={item.id}
@@ -310,7 +325,7 @@ export default function AssetsPage() {
         open={pendingDelete !== null}
         onOpenChange={(open) => { if (!open) setPendingDelete(null) }}
         title="删除图片"
-        description="确定删除这张图片？本地文件会同时被移除。"
+        description="确定删除这张图片？图片会从本地和所有关联项目中移除。"
         confirmText="删除"
         destructive
         onConfirm={() => {
@@ -322,6 +337,7 @@ export default function AssetsPage() {
       <ImagePreviewDialog
         image={preview && { id: preview.id, alt: preview.prompt || preview.file_name, prompt: preview.prompt }}
         onClose={() => setPreview(null)}
+        onDelete={setPendingDelete}
         onSaved={(record) => setImages((current) => current.map((item) => item.id === record.id ? record : item))}
       />
       <ExportDialog open={exportId !== null} imageId={exportId} onOpenChange={(open) => { if (!open) setExportId(null) }} />

@@ -1,18 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import ExportDialog from '@/components/ExportDialog'
 import Icon from '@/components/Icon'
+import LoadingImage from '@/components/LoadingImage'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { endpoints, imageFileUrl, type TaskExchange, type TaskRecord } from '@/api'
 import { formatTime } from '@/lib/format'
-import { imageFileFromResult } from '@/lib/images'
+import { copyImage, imageFileFromResult } from '@/lib/images'
 import { activeTask, isImportTask, taskStatus } from '@/lib/tasks'
 import { cn } from '@/lib/utils'
+import { canImport, importWorkspaceEntries } from '@/lib/workspaceImport'
 import { useStudioStore } from '@/store/useStudioStore'
 import CanvasViewport from './CanvasViewport'
 import ControlPanel from './ControlPanel'
@@ -33,6 +35,10 @@ function taskImages(task: TaskRecord): CanvasImage[] {
   return task.image_ids.map((id, index) => ({ id, task, index }))
 }
 
+function currentTask(tasks: TaskRecord[], selectedTask: number | null) {
+  return tasks.find(({ id }) => id === selectedTask) ?? tasks[0]
+}
+
 function taskOutput(task: TaskRecord) {
   try {
     const params: unknown = JSON.parse(task.params)
@@ -50,6 +56,7 @@ function taskOutput(task: TaskRecord) {
 
 export default function CreatePage() {
   const { key: navigationKey, state: navigationState } = useLocation()
+  const navigate = useNavigate()
   const { tasks, models, modelId, projectId, selectedTask, selectTask, mode, canvasView, drafts, upload, format, refresh, setMode, update } = useStudioStore()
 
   useEffect(() => {
@@ -65,7 +72,7 @@ export default function CreatePage() {
   const [busy, setBusy] = useState(false)
   const [previewImage, setPreviewImage] = useState<CanvasImage | null>(null)
   const [inspection, setInspection] = useState<{ task: TaskRecord; tab: 'request' | 'curl'; exchange?: TaskExchange } | null>(null)
-  const [pendingDelete, setPendingDelete] = useState<CanvasImage | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<{ id: number; index?: number } | null>(null)
   const [pendingTaskDelete, setPendingTaskDelete] = useState<TaskRecord | null>(null)
   const [exportIds, setExportIds] = useState<number[] | null>(null)
   const editRequest = useRef<AbortController | null>(null)
@@ -80,8 +87,51 @@ export default function CreatePage() {
   const ghostRef = useRef<HTMLDivElement>(null)
   const cancelResultDrag = useRef<(() => void) | null>(null)
   const resultDragging = useRef(false)
+
+  useEffect(() => {
+    let active = true
+    let queue = Promise.resolve()
+
+    function paste(event: ClipboardEvent) {
+      if (event.defaultPrevented || !event.clipboardData) return
+      const target = event.target
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
+      if (document.querySelector('[data-state="open"][role="dialog"], [data-state="open"][role="alertdialog"]')) return
+
+      const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/') || canImport(file))
+      if (!files.length) return
+      event.preventDefault()
+      const initial = useStudioStore.getState()
+      const destination = initial.projectId
+      const initialTask = currentTask(initial.tasks, initial.selectedTask)
+      const taskId = initialTask?.project_id === destination ? initialTask?.id : initial.selectedTask ?? undefined
+      queue = queue.then(() => {
+        const state = useStudioStore.getState()
+        if (!active || state.projectId !== destination) return
+        const appendToTaskId = taskId ?? state.selectedTask ?? undefined
+        return importWorkspaceEntries({ files, folders: [], unreadable: 0 }, {
+          initial: { projectId: destination, upload: initial.upload },
+          navigate,
+          progress: toast.loading('正在粘贴图片…'),
+          appendToTaskId,
+          shouldOpen: () => {
+            const latest = useStudioStore.getState()
+            return active && latest.projectId === destination &&
+              (latest.selectedTask ?? currentTask(latest.tasks, null)?.id) === (appendToTaskId ?? currentTask(state.tasks, null)?.id)
+          },
+        })
+      })
+    }
+
+    window.addEventListener('paste', paste)
+    return () => {
+      active = false
+      window.removeEventListener('paste', paste)
+    }
+  }, [navigate])
+
   const recentTasks = tasks.slice(0, 20)
-  const current = tasks.find((task) => task.id === selectedTask) ?? tasks[0]
+  const current = currentTask(tasks, selectedTask)
   const imported = Boolean(current && isImportTask(current))
   const recentImageIds = new Set<number>()
   const recentImages = recentTasks.flatMap(taskImages).filter(({ id }) => {
@@ -305,6 +355,7 @@ export default function CreatePage() {
     if (!visibleSelection.includes(image.id)) selectResult(image.id, false)
     switch (action) {
       case 'preview': setPreviewImage(image); break
+      case 'copy': void copyImage(image.id); break
       case 'export': setExportIds(group.map(({ id }) => id)); break
       case 'delete': setPendingDelete(image); break
       case 'edit': void editImages(group); break
@@ -326,16 +377,9 @@ export default function CreatePage() {
 
   async function deleteImage(id: number) {
     try {
-      await endpoints.images.remove(id)
-      const latest = useStudioStore.getState()
-      update({ tasks: latest.tasks.map((task) => {
-        if (!task.image_ids.includes(id)) return task
-        const remaining = task.image_ids.filter((imageId) => imageId !== id)
-        return { ...task, image_ids: remaining, image_id: remaining[0] ?? null }
-      }) })
+      await useStudioStore.getState().removeImage(id)
+      setPreviewImage((image) => image?.id === id ? null : image)
       toast.success('图片已删除', { description: '已从本地和关联项目中移除' })
-      void refresh().catch(() => undefined)
-      void latest.refreshProjects().catch(() => undefined)
     } catch (error) {
       toast.error('删除图片失败', { description: error instanceof Error ? error.message : '请稍后重试' })
     }
@@ -588,10 +632,11 @@ export default function CreatePage() {
           </div>}
           {!showInput && <CanvasViewport key={canvasKey} canZoom={images.length > 0} onItemDrag={dragResults} onBackgroundClick={clearResultSelection}
             onReset={resetResultPositions}>
-            {images.length > 0 ? (
+            {images.length > 0 ? <>
               <ResultGallery images={images} selectedIds={visibleSelection} showTask={scope === 'recent'} editingIds={editingIds}
                 offsets={positions.current?.key === canvasKey ? positions.current.offsets : undefined} onSelect={selectResult} onAction={actOnImage} />
-            ) : current && activeTask(current) ? (
+              {scope === 'task' && current && activeTask(current) && <div className="mt-3"><ResultSkeleton {...taskOutput(current)} /></div>}
+            </> : current && activeTask(current) ? (
               <ResultSkeleton {...taskOutput(current)} />
             ) : (
               <div className="mx-auto max-w-lg space-y-3 text-center text-xs">
@@ -637,6 +682,7 @@ export default function CreatePage() {
                   onReuse={() => reuseDraft(task)}
                   onUseAsInput={() => void useTaskAsInput(task)}
                   onRetry={() => void retryTask(task)}
+                  onDeleteImage={(id) => setPendingDelete({ id })}
                   onDelete={() => setPendingTaskDelete(task)}>
                 <div role="button" tabIndex={0} aria-pressed={!showInput && scope === 'task' && current?.id === task.id}
                   onClick={() => openRecentTask(task)}
@@ -655,7 +701,7 @@ export default function CreatePage() {
                     onPointerDown={(event) => startResultDrag(event, task, true)}
                     title={task.image_id ? showInput ? '拖到画布可作为编辑原图' : '拖到画布可作为导入素材' : undefined}
                     className="grid size-10 shrink-0 cursor-grab place-items-center overflow-hidden rounded bg-secondary text-muted-foreground">
-                    {task.image_id ? <img src={imageFileUrl(task.image_id)} className="size-full object-cover" alt="" loading="lazy" draggable={false} /> : <Icon name={activeTask(task) ? 'clock' : 'image'} size={15} />}
+                    {task.image_id ? <LoadingImage src={imageFileUrl(task.image_id)} className="size-full" imageClassName="size-full object-cover" alt="" loading="lazy" draggable={false} /> : <Icon name={activeTask(task) ? 'clock' : 'image'} size={15} />}
                   </span>
                   <span className="min-w-0">
                     <span className="block truncate text-[11px]">{task.prompt || (isImportTask(task) ? '导入素材' : '生成任务')}</span>
@@ -679,18 +725,24 @@ export default function CreatePage() {
           toast.error(error instanceof Error ? error.message : '无法读取图片')
         }
       }} />
-      <ImagePreview image={previewImage} onClose={() => setPreviewImage(null)} onSaved={() => { void refresh() }} />
+      <ImagePreview image={previewImage} onClose={() => setPreviewImage(null)}
+        onDelete={(id) => setPendingDelete({ id, index: previewImage?.index })} onSaved={() => { void refresh() }} />
       {dragImage !== null && <div ref={ghostRef} style={{ transform: 'translate(-9999px, -9999px)' }}
         className="pointer-events-none fixed top-0 left-0 z-[70] size-16 overflow-hidden rounded-lg border border-primary/70 bg-card shadow-2xl will-change-transform">
-        <img src={imageFileUrl(dragImage)} alt="" className="size-full object-cover" draggable={false} />
+        <LoadingImage src={imageFileUrl(dragImage)} alt="" className="size-full" imageClassName="size-full object-cover" draggable={false} />
       </div>}
       <ExportDialog open={exportIds !== null} imageIds={exportIds ?? undefined} onOpenChange={(open) => { if (!open) setExportIds(null) }} />
       {inspection && <TaskExchangeDialog key={inspection.task.id}
         task={tasks.find(({ id }) => id === inspection.task.id) ?? inspection.task}
         initialTab={inspection.tab} initialExchange={inspection.exchange} onClose={() => setInspection(null)} />}
       <ConfirmDialog open={pendingDelete !== null} onOpenChange={(open) => { if (!open) setPendingDelete(null) }}
-        title="删除图片" description={pendingDelete ? `确定删除第 ${pendingDelete.index + 1} 张图片？图片会从本地和所有关联项目中移除。` : ''}
-        confirmText="删除" destructive onConfirm={() => { if (pendingDelete) void deleteImage(pendingDelete.id) }} />
+        title="删除图片"
+        description={`${pendingDelete?.index === undefined ? '确定删除这张图片？' : `确定删除第 ${pendingDelete.index + 1} 张图片？`}图片会从本地和所有关联项目中移除。`}
+        confirmText="删除" destructive onConfirm={() => {
+          const image = pendingDelete
+          setPendingDelete(null)
+          if (image) void deleteImage(image.id)
+        }} />
       <ConfirmDialog open={pendingTaskDelete !== null} onOpenChange={(open) => { if (!open) setPendingTaskDelete(null) }}
         title="删除任务记录" description="确定删除该任务？任务中的素材会保留。"
         confirmText="删除" destructive onConfirm={() => {

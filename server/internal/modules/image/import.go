@@ -26,7 +26,7 @@ const maxImportBytes = 20 << 20
 var (
 	errImportTooLarge = errors.New("单张图片最大 20 MB")
 	errImportFormat   = errors.New("请选择可读取的 PNG、JPEG、WebP 或 GIF 图片")
-	errImportTask     = errors.New("请选择当前项目中的导入任务")
+	errImportTask     = errors.New("请选择当前项目中的任务")
 )
 
 func (h *Handler) Import(c *gin.Context) {
@@ -119,29 +119,38 @@ func (s *Service) importToProject(ctx context.Context, projectID, taskID int64, 
 		if project.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
 		}
+		var task model.Task
 		if taskID == 0 {
 			name := strings.TrimSpace(taskName)
 			if name == "" {
 				name = item.FileName
 			}
-			task := model.NewImportTask(projectID, name, now)
+			task = model.NewImportTask(projectID, name, now)
 			if err := tx.Create(&task).Error; err != nil {
 				return err
 			}
-			taskID = task.ID
 		} else {
-			task := tx.Model(&model.Task{}).Where("id = ? AND project_id = ? AND type = ? AND status = ?",
-				taskID, projectID, model.TaskTypeImport, model.TaskSucceeded).Update("updated_at", now)
-			if task.Error != nil {
-				return task.Error
-			}
-			if task.RowsAffected == 0 {
+			err := tx.Where("project_id = ?", projectID).First(&task, taskID).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return errImportTask
 			}
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&task).Update("updated_at", now).Error; err != nil {
+				return err
+			}
 		}
-		item.TaskID = &taskID
+		if task.Type == model.TaskTypeImport {
+			item.TaskID = &task.ID
+		}
 		if err := tx.Create(&item).Error; err != nil {
 			return err
+		}
+		if item.TaskID == nil {
+			if err := tx.Create(&model.TaskImage{TaskID: task.ID, ImageID: item.ID}).Error; err != nil {
+				return err
+			}
 		}
 		return tx.Create(&model.ProjectImage{ProjectID: projectID, ImageID: item.ID, CreatedAt: now}).Error
 	})

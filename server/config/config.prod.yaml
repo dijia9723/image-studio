@@ -1,0 +1,27 @@
+app:
+  name: Image Studio
+
+server:
+  host: 127.0.0.1
+  port: 19723
+  mode: debug
+  allow_origins:
+    - http://localhost:9245
+    - http://127.0.0.1:9245
+    - http://wails.localhost
+
+storage:
+  database: server/data/image-studio.db
+  images: server/data/images
+
+cloud:
+  base_url: ""
+  token: ""
+
+generation:
+  cost_per_image: 10
+  openai_base_url: https://cn.iotwq.top/v1
+  openai_api_key: sk-76cd91599a3b112a10d7c5440636e67bf2504b0c8e4cb48628240cd88317f025
+  gemini_base_url: https://cn.iotwq.top/v1beta
+  gemini_api_key: sk-76cd91599a3b112a10d7c5440636e67bf2504b0c8e4cb48628240cd88317f025
+  upstream_timeout: 30m

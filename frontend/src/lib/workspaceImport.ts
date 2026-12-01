@@ -16,6 +16,8 @@ type ImportOptions = {
   progress: string | number
   initial: { projectId: number | null; upload: File | null }
   target?: Element | null
+  appendToTaskId?: number
+  shouldOpen?: () => boolean
 }
 
 export function canImport(file: File) {
@@ -23,10 +25,10 @@ export function canImport(file: File) {
     || ((!file.type || file.type === 'application/octet-stream') && /\.gif$/i.test(file.name))
 }
 
-// importWorkspaceEntries 把拖拽或“打开方式”传入的文件、文件夹导入工作台。
+// importWorkspaceEntries 将文件和文件夹导入工作台。
 export async function importWorkspaceEntries(
   { files, folders, unreadable }: WorkspaceEntries,
-  { navigate, progress, initial, target }: ImportOptions,
+  { navigate, progress, initial, target, appendToTaskId, shouldOpen }: ImportOptions,
 ) {
   try {
     if (!files.length && !folders.length) {
@@ -51,8 +53,7 @@ export async function importWorkspaceEntries(
     let importedFolderTask: { projectId: number; taskId: number } | undefined
     const createdProjects: ProjectRecord[] = []
 
-    async function importFiles(projectId: number, candidates: File[], name?: string) {
-      let taskId: number | undefined
+    async function importFiles(projectId: number, candidates: File[], name?: string, taskId?: number) {
       for (const file of candidates) {
         if (!canImport(file)) { skipped++; continue }
         if (!file.size || file.size > MAX_EDIT_IMAGE_BYTES) {
@@ -76,7 +77,7 @@ export async function importWorkspaceEntries(
     if (files.length) {
       if (activeProjectId) {
         toast.loading('正在导入图片…', { id: progress })
-        importedFilesTask = await importFiles(activeProjectId, files)
+        importedFilesTask = await importFiles(activeProjectId, files, undefined, appendToTaskId)
       } else {
         skipped += files.length
         firstError = '请先创建或打开项目'
@@ -102,7 +103,10 @@ export async function importWorkspaceEntries(
     if (createdProjects.length) state.update({ projects: [...createdProjects, ...state.projects] })
     const taskToOpen = importedFolderTask ?? (createdProjects.length ? undefined : importedFilesTask)
     const projectIdToOpen = taskToOpen?.projectId ?? createdProjects[0]?.id ?? activeProjectId
-    if (projectIdToOpen !== null) {
+    if (appendToTaskId && taskToOpen?.taskId === appendToTaskId) {
+      if (shouldOpen?.() ?? true) state.selectTask(appendToTaskId)
+      void state.refresh().catch(() => undefined)
+    } else if (projectIdToOpen !== null && (shouldOpen?.() ?? true)) {
       state.openTask(projectIdToOpen, taskToOpen?.taskId)
       navigate('/create', { state: { taskId: taskToOpen?.taskId, projectId: projectIdToOpen } })
     }

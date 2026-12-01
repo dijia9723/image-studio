@@ -79,7 +79,7 @@ type Task struct {
 	UpdatedAt      string  `json:"updated_at" gorm:"not null"`
 }
 
-// TaskImage 允许导入任务使用已有素材，同时保留它原来的任务归属。
+// TaskImage 将放入任务画布的素材与任务关联，同时保留素材原有的任务归属。
 type TaskImage struct {
 	TaskID  int64 `gorm:"primaryKey;autoIncrement:false"`
 	ImageID int64 `gorm:"primaryKey;autoIncrement:false;index"`

@@ -153,6 +153,38 @@ func TestAddProjectImageRecordsImportTask(t *testing.T) {
 	}
 }
 
+func TestPasteImageIntoGenerationTask(t *testing.T) {
+	app := newTestApp(t)
+	project := createImportProject(t, app, "创作")
+	other := createImportProject(t, app, "其他项目")
+	task := model.Task{ProjectID: &project.ID, Type: model.TaskTypeGeneration, Prompt: "生成中的任务", Status: model.TaskRunning}
+	if err := app.DB.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 10, 6))); err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]string{"task_id": fmt.Sprint(task.ID)}
+	status, pasted := uploadProjectImage(t, app, project.ID, "clipboard.png", pngData.Bytes(), fields)
+	var asset model.Image
+	if err := json.Unmarshal(pasted.Data, &asset); status != http.StatusOK || err != nil || asset.ID == 0 || asset.TaskID != nil {
+		t.Fatalf("paste image: %d %s (%v)", status, pasted.Data, err)
+	}
+	tasks := projectTasks(t, app, project.ID)
+	if len(tasks) != 1 || tasks[0].ID != task.ID || tasks[0].Status != model.TaskRunning || !slices.Equal(tasks[0].ImageIDs, []int64{asset.ID}) {
+		t.Fatalf("paste should append to the existing task: %+v", tasks)
+	}
+	status, _ = uploadProjectImage(t, app, other.ID, "clipboard.png", pngData.Bytes(), fields)
+	if status != http.StatusBadRequest {
+		t.Fatalf("foreign task paste returned %d", status)
+	}
+	_, removed := request(t, app, http.MethodDelete, fmt.Sprintf("/api/projects/%d/images/%d", project.ID, asset.ID), nil)
+	if removed.Code != 0 || len(projectTasks(t, app, project.ID)[0].ImageIDs) != 0 {
+		t.Fatalf("removing pasted image from the project did not unlink it: %s", removed.Message)
+	}
+}
+
 func TestMigrateLegacyProjectImports(t *testing.T) {
 	app := newTestApp(t)
 	source := createImportProject(t, app, "源项目")
