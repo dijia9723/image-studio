@@ -110,6 +110,96 @@ func TestBatchEditRollsBackTasksAndCredits(t *testing.T) {
 	}
 }
 
+func TestMultiReferenceTaskPreservesOrderOnRetry(t *testing.T) {
+	app := newTestApp(t)
+	photos := make([][]byte, 2)
+	for index := range photos {
+		var buffer bytes.Buffer
+		if err := png.Encode(&buffer, image.NewNRGBA(image.Rect(0, 0, 3+index, 4))); err != nil {
+			t.Fatal(err)
+		}
+		photos[index] = buffer.Bytes()
+	}
+	const code = "MULTI-REFERENCE"
+	if err := app.DB.Create(&model.RedeemCode{Code: code, Credits: 20}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, redeemed := request(t, app, http.MethodPost, "/api/credits/redeem", map[string]string{"code": code}); redeemed.Code != 0 {
+		t.Fatal(redeemed.Message)
+	}
+
+	submit := func(field string, images ...[]byte) apiResponse {
+		t.Helper()
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		if err := form.WriteField("model_id", "-1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := form.WriteField("prompt", "Apply the lighting from the second image"); err != nil {
+			t.Fatal(err)
+		}
+		for _, data := range images {
+			part, err := form.CreateFormFile(field, "reference.png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := part.Write(data); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mask, err := form.CreateFormFile("mask", "mask.png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mask.Write(photos[0]); err != nil {
+			t.Fatal(err)
+		}
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/tasks", &body)
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		recorder := httptest.NewRecorder()
+		app.Handler().ServeHTTP(recorder, req)
+		var result apiResponse
+		if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil {
+			t.Fatalf("create task: %v, body=%s", err, recorder.Body.String())
+		}
+		return result
+	}
+
+	if result := submit("image", photos[0], []byte("invalid reference")); result.Code == 0 {
+		t.Fatal("task with an invalid second reference was accepted")
+	}
+	if result := submit("image[]", photos[0], photos[1], photos[0], photos[1], photos[0], photos[1]); result.Code == 0 {
+		t.Fatal("task with too many reference images was accepted")
+	}
+	var task model.Task
+	if result := submit("image", photos...); result.Code != 0 || json.Unmarshal(result.Data, &task) != nil {
+		t.Fatalf("create task: %+v", result)
+	}
+	var taskCount int64
+	if err := app.DB.Model(&model.Task{}).Count(&taskCount).Error; err != nil || taskCount != 1 {
+		t.Fatalf("multi-reference submit created %d tasks: %v", taskCount, err)
+	}
+	path := fmt.Sprintf("/api/tasks/%d", task.ID)
+	if _, canceled := request(t, app, http.MethodPost, path+"/cancel", nil); canceled.Code != 0 {
+		t.Fatal(canceled.Message)
+	}
+	var retry model.Task
+	if _, result := request(t, app, http.MethodPost, path+"/retry", nil); result.Code != 0 || json.Unmarshal(result.Data, &retry) != nil {
+		t.Fatalf("retry task: %+v", result)
+	}
+	var input model.TaskInput
+	if err := app.DB.First(&input, "task_id = ?", retry.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	refs := input.ReferenceImages()
+	if len(refs) != 2 || !bytes.Equal(refs[0].Data, photos[0]) || !bytes.Equal(refs[1].Data, photos[1]) || !bytes.Equal(input.Mask, photos[0]) {
+		t.Fatal("retry did not preserve reference order and the first image's mask")
+	}
+}
+
 func TestBatchExportZIP(t *testing.T) {
 	app := newTestApp(t)
 	ids, _ := seedBatchImages(t, app)

@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import Icon from '@/components/Icon'
-import LoadingImage from '@/components/LoadingImage'
-import type { ModelConfig } from '@/api'
+import LoadingImage, { ImageLoading } from '@/components/LoadingImage'
+import { MAX_REFERENCE_IMAGES, type ModelConfig } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -80,7 +80,18 @@ function ConfigRow({ label, children }: { label: string; children: ReactNode }) 
   </div>
 }
 
-export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: string; onChooseInput: () => void }) {
+function ReferenceThumbnail({ file }: { file: File }) {
+  const [preview, setPreview] = useState<{ file: File; url: string }>()
+  useEffect(() => {
+    const url = URL.createObjectURL(file)
+    setPreview({ file, url })
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+  if (preview?.file !== file) return <ImageLoading className="size-9 shrink-0 rounded" />
+  return <LoadingImage src={preview.url} alt="" className="size-9 shrink-0 rounded" imageClassName="size-full object-cover" draggable={false} />
+}
+
+export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: string; onChooseInput: (append?: boolean) => void }) {
   const state = useStudioStore()
   const set = state.update
   const editing = state.mode === 'edit'
@@ -105,6 +116,7 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
   const format = formats.includes(state.format) ? state.format : formats[0]
   const count = gemini ? 1 : state.count
   const batchSize = editing ? state.batchInputs.length : 0
+  const referenceCount = state.upload ? 1 + state.referenceImages.length : 0
   const activeInput = state.batchInputs.find((item) => item.file === state.upload)
   const cost = (selected?.credit_cost ?? 0) * count * Math.max(1, batchSize)
   const incompatible = gpt && !gif && state.format === 'JPEG' && state.background === '透明'
@@ -132,7 +144,7 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
             <Link to="/settings?tab=models" className="text-xs text-primary">管理模型</Link>
           </div>
           {editing && <div className="grid gap-1.5" data-edit-drop-target="" data-file-drop-target="">
-            <span className={labelClass}>{batchSize > 1 ? `批量编辑 · ${batchSize} 张原图` : '编辑原图'}</span>
+            <span className={labelClass}>{batchSize > 1 ? `批量编辑 · ${batchSize} 张原图` : `参考图 · ${referenceCount}/${MAX_REFERENCE_IMAGES}`}</span>
             {batchSize > 1 && <Select value={activeInput ? String(activeInput.id) : ''} onValueChange={(value) => state.selectBatchInput(Number(value))}>
               <SelectTrigger size="sm" className="w-full text-xs" aria-label="当前编辑原图"><SelectValue /></SelectTrigger>
               <SelectContent>
@@ -144,18 +156,31 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
             {state.upload ? (
               <div className="flex min-w-0 items-center gap-2 rounded-md border border-input bg-background p-2">
                 {inputUrl && <LoadingImage src={inputUrl} alt="编辑输入预览" className="size-9 shrink-0 rounded" imageClassName="size-full object-cover" draggable={false} />}
-                <span className="min-w-0 flex-1 truncate text-xs" title={state.upload.name}>{state.upload.name}</span>
-                <Button type="button" variant="ghost" size="sm" onClick={onChooseInput}>{batchSize > 1 ? '改用单张' : '更换图片'}</Button>
+                <span className="min-w-0 flex-1 truncate text-xs" title={state.upload.name}>{referenceCount > 1 && '1 · '}{state.upload.name}</span>
+                <Button type="button" variant="ghost" size="sm" onClick={() => onChooseInput(false)}>{batchSize > 1 ? '改用参考图' : referenceCount > 1 ? '替换整组' : '更换图片'}</Button>
                 <Button type="button" variant="ghost" size="icon-sm" aria-label="移除输入图片"
                   onClick={state.removeEditInput}>
                   <Icon name="trash" size={14} />
                 </Button>
               </div>
-            ) : (
-              <Button type="button" variant="outline" size="sm" className="justify-start border-dashed text-muted-foreground" onClick={onChooseInput}>
-                <Icon name="upload" size={15} />选择或拖入图片
+            ) : null}
+            {state.referenceImages.map((file, index) => (
+              <div key={`${index}:${file.name}`} className="flex min-w-0 items-center gap-2 rounded-md border border-input bg-background p-2">
+                <ReferenceThumbnail file={file} />
+                <span className="min-w-0 flex-1 truncate text-xs" title={file.name}>{index + 2} · {file.name}</span>
+                <Button type="button" variant="ghost" size="icon-sm" aria-label={`移除参考图 ${index + 2} ${file.name}`} onClick={() => state.removeReferenceImage(index)}>
+                  <Icon name="trash" size={14} />
+                </Button>
+              </div>
+            ))}
+            {batchSize === 0 && referenceCount < MAX_REFERENCE_IMAGES && (
+              <Button type="button" variant="outline" size="sm" className="justify-start border-dashed text-muted-foreground" onClick={() => onChooseInput()}>
+                <Icon name="upload" size={15} />{referenceCount ? '添加参考图' : '选择或拖入参考图'}
               </Button>
             )}
+            {referenceCount > 1 && <p className="text-xs text-muted-foreground">
+              多张参考图用于同一个任务。{!gemini && !codex && !dashscope && !gif && '蒙版仅应用于首张图。'}
+            </p>}
           </div>}
 
           <div className="grid gap-1.5">
@@ -276,7 +301,7 @@ export default function ControlPanel({ inputUrl, onChooseInput }: { inputUrl?: s
         <div className="shrink-0 space-y-2 border-t border-border p-4">
           {(state.error || incompatible) && <p role="alert" className="break-words text-xs text-destructive">{state.error || '透明背景请选择 PNG 或 WebP'}</p>}
           <Button type="submit" className="w-full text-xs" disabled={!canSubmit}>
-            <Icon name="plus" size={14} />{state.submitting ? '正在提交…' : batchSize > 1 ? `提交 ${batchSize} 个编辑任务` : editing ? '提交编辑任务' : '提交生成任务'}
+            <Icon name="plus" size={14} />{state.submitting ? '正在提交…' : batchSize > 1 ? `提交 ${batchSize} 个编辑任务` : editing && referenceCount < 2 ? '提交编辑任务' : '提交生成任务'}
           </Button>
           {selected && <p className="text-center text-[11px] text-muted-foreground">{cost > state.balance ? '积分不足 · ' : ''}本次 {cost} 积分 · 余额 {state.balance}{selected.builtin ? '' : ' · 上游独立计费'}</p>}
         </div>

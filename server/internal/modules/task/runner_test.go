@@ -469,11 +469,15 @@ func TestCustomImageEditing(t *testing.T) {
 }
 
 func TestAutomaticCodexGatewayImageEditing(t *testing.T) {
-	var photo bytes.Buffer
+	var photo, reference bytes.Buffer
 	if err := png.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
 		t.Fatal(err)
 	}
+	if err := jpeg.Encode(&reference, image.NewRGBA(image.Rect(0, 0, 5, 4)), nil); err != nil {
+		t.Fatal(err)
+	}
 	imageURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(photo.Bytes())
+	referenceURL := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(reference.Bytes())
 	const variant = "gpt-image-2.6-sunburst"
 	const key = "test-codex-gateway-key"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -499,8 +503,8 @@ func TestAutomaticCodexGatewayImageEditing(t *testing.T) {
 			return
 		}
 		if request.Model != variant || request.Size != "2304x4096" || request.N != 1 ||
-			len(request.Images) != 1 || request.Images[0].URL != imageURL || request.Mask.URL != imageURL {
-			t.Error("edit request did not preserve the model, parameters, input image and mask")
+			len(request.Images) != 2 || request.Images[0].URL != imageURL || request.Images[1].URL != referenceURL || request.Mask.URL != imageURL {
+			t.Error("edit request did not preserve the model, parameters, reference order and mask")
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string][]byte{{"b64_json": photo.Bytes()}}})
 	}))
@@ -535,6 +539,7 @@ func TestAutomaticCodexGatewayImageEditing(t *testing.T) {
 	}
 	task, err := service.Create(ctx, 0, mdl.ID, "edit the image", `{"size":"2304x4096","format":"png"}`, model.TaskInput{
 		Image: photo.Bytes(), MIME: "image/png", Mask: photo.Bytes(),
+		AdditionalImages: []model.TaskReferenceImage{{Data: reference.Bytes(), MIME: "image/jpeg"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -549,7 +554,8 @@ func TestAutomaticCodexGatewayImageEditing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if exchange.RequestContentType != "application/json" ||
-		strings.Contains(exchange.RequestPreview, imageURL) || !strings.Contains(exchange.RequestPreview, "[图片 Base64 已省略]") {
+		strings.Contains(exchange.RequestPreview, imageURL) || strings.Contains(exchange.RequestPreview, referenceURL) ||
+		strings.Count(exchange.RequestPreview, "[图片 Base64 已省略]") != 3 {
 		t.Fatal("JSON edit diagnostics did not redact inline image data")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"image"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"strconv"
 	"strings"
@@ -65,12 +66,18 @@ type createRequest struct {
 	Params    string `json:"params"`
 }
 
+const (
+	maxReferenceImages = 5
+	maxEditImageBytes  = 20 << 20
+	maxReferenceBytes  = 40 << 20
+)
+
 func (h *Handler) Create(c *gin.Context) {
 	var req createRequest
 	var input model.TaskInput
 	media, _, _ := mime.ParseMediaType(c.ContentType())
 	if media == "multipart/form-data" {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 26<<20)
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxReferenceBytes+(6<<20))
 		if err := c.Request.ParseMultipartForm(2 << 20); err != nil {
 			taskResponse(c, nil, invalid("输入表单无效或文件过大"))
 			return
@@ -101,15 +108,36 @@ func (h *Handler) Create(c *gin.Context) {
 }
 
 func readInput(req *http.Request) (model.TaskInput, error) {
-	input := model.TaskInput{}
-	file, _, err := req.FormFile("image")
-	if err != nil {
-		return input, invalid("请选择待编辑的图片")
+	files := req.MultipartForm.File["image"]
+	if array := req.MultipartForm.File["image[]"]; len(array) > 0 {
+		if len(files) > 0 {
+			return model.TaskInput{}, invalid("请统一使用 image 或 image[] 上传参考图")
+		}
+		files = array
 	}
-	defer file.Close()
-	input, info, err := readEditImage(file)
+	if len(files) == 0 {
+		return model.TaskInput{}, invalid("请选择待编辑的图片")
+	}
+	if len(files) > maxReferenceImages {
+		return model.TaskInput{}, invalid("最多可上传 5 张参考图")
+	}
+	var total int64
+	for _, file := range files {
+		total += file.Size
+	}
+	if total > maxReferenceBytes {
+		return model.TaskInput{}, invalid("参考图总大小最大 40 MB")
+	}
+	input, info, err := readEditImagePart(files[0])
 	if err != nil {
 		return input, err
+	}
+	for _, file := range files[1:] {
+		additional, _, err := readEditImagePart(file)
+		if err != nil {
+			return model.TaskInput{}, err
+		}
+		input.AdditionalImages = append(input.AdditionalImages, model.TaskReferenceImage{Data: additional.Image, MIME: additional.MIME})
 	}
 	mask, _, err := req.FormFile("mask")
 	if errors.Is(err, http.ErrMissingFile) {
@@ -123,8 +151,17 @@ func readInput(req *http.Request) (model.TaskInput, error) {
 	return input, err
 }
 
+func readEditImagePart(header *multipart.FileHeader) (model.TaskInput, image.Config, error) {
+	file, err := header.Open()
+	if err != nil {
+		return model.TaskInput{}, image.Config{}, invalid("读取参考图失败")
+	}
+	defer file.Close()
+	return readEditImage(file)
+}
+
 func readEditImage(file io.Reader) (model.TaskInput, image.Config, error) {
-	data, err := readLimited(file, 20<<20)
+	data, err := readLimited(file, maxEditImageBytes)
 	if err != nil {
 		return model.TaskInput{}, image.Config{}, invalid("输入图最大 20 MB")
 	}

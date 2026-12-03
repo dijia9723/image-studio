@@ -35,6 +35,7 @@ export default function OpenWithImport() {
 
     async function drain(edit: boolean) {
       while (active) {
+        const initial = useStudioStore.getState()
         const pending = await endpoints.openWith.pending()
         if (!pending.entries.length) {
           if (active && pending.unreadable) toast.error('无法读取打开方式传入的文件或文件夹')
@@ -42,19 +43,13 @@ export default function OpenWithImport() {
         }
         const progress = toast.loading('正在读取本地文件…', { description: '正在解析文件和文件夹' })
         const entries = await loadOpenWithEntries(pending)
-        if (edit && entries.files.length === 1 && !entries.folders.length && !entries.unreadable) {
-          edit = false
-          useStudioStore.getState().stageEditInput(entries.files[0])
-          toast.success('已载入编辑原图', { id: progress })
-          continue
-        }
-        edit = false
-        const state = useStudioStore.getState()
         await importWorkspaceEntries(entries, {
           navigate: navigateRef.current,
           progress,
-          initial: { projectId: state.projectId, upload: state.upload },
+          initial,
+          edit,
         })
+        edit = false
       }
     }
 

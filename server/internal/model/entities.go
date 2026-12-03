@@ -93,10 +93,23 @@ type TaskImage struct {
 }
 
 type TaskInput struct {
-	TaskID int64 `gorm:"primaryKey;autoIncrement:false"`
-	Image  []byte
-	MIME   string
-	Mask   []byte
+	TaskID           int64 `gorm:"primaryKey;autoIncrement:false"`
+	Image            []byte
+	MIME             string
+	Mask             []byte
+	AdditionalImages []TaskReferenceImage `gorm:"serializer:json"`
+}
+
+type TaskReferenceImage struct {
+	Data []byte `json:"data"`
+	MIME string `json:"mime"`
+}
+
+func (input TaskInput) ReferenceImages() []TaskReferenceImage {
+	if len(input.Image) == 0 {
+		return nil
+	}
+	return append([]TaskReferenceImage{{Data: input.Image, MIME: input.MIME}}, input.AdditionalImages...)
 }
 
 // TaskExchange keeps the original request and a readable preview of the upstream response.

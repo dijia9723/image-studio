@@ -147,7 +147,7 @@ func main() {
 		log.Printf("检测到拖入 %d 个文件或文件夹", len(paths))
 		openwith.Push(paths...)
 		edit := false
-		if details := event.Context().DropTargetDetails(); details != nil && len(paths) == 1 {
+		if details := event.Context().DropTargetDetails(); details != nil {
 			_, edit = details.Attributes["data-edit-drop-target"]
 		}
 		notifyOpenPaths(mainWindow, edit)

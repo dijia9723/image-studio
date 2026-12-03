@@ -311,9 +311,9 @@ func (c *Client) getTask(ctx context.Context, id int64) (Task, error) {
 	return task, err
 }
 
-func (c *Client) createTask(ctx context.Context, projectID, modelID int64, prompt, params, imagePath, maskPath string) (Task, error) {
+func (c *Client) createTask(ctx context.Context, projectID, modelID int64, prompt, params string, imagePaths []string, maskPath string) (Task, error) {
 	var task Task
-	if imagePath == "" {
+	if len(imagePaths) == 0 {
 		err := c.postJSON(ctx, "/api/tasks", createTaskRequest{
 			ProjectID: projectID,
 			ModelID:   modelID,
@@ -335,8 +335,10 @@ func (c *Client) createTask(ctx context.Context, projectID, modelID int64, promp
 			return task, err
 		}
 	}
-	if err := addFilePart(writer, "image", imagePath); err != nil {
-		return task, err
+	for _, imagePath := range imagePaths {
+		if err := addFilePart(writer, "image", imagePath); err != nil {
+			return task, err
+		}
 	}
 	if maskPath != "" {
 		if err := addFilePart(writer, "mask", maskPath); err != nil {

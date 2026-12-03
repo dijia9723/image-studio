@@ -21,8 +21,7 @@ export default function WorkspaceDrop() {
       event.preventDefault()
       event.dataTransfer.dropEffect = importing.current ? 'none' : 'copy'
       if (!importing.current) {
-        const multiple = Array.from(event.dataTransfer.items).filter((item) => item.kind === 'file').length > 1
-        setDragging(editTarget(event) && !multiple ? 'edit' : 'import')
+        setDragging(editTarget(event) ? 'edit' : 'import')
       }
     }
 
@@ -50,7 +49,7 @@ export default function WorkspaceDrop() {
           navigate,
           progress,
           target,
-          initial: { projectId: initial.projectId, upload: initial.upload },
+          initial,
         })
       } finally {
         importing.current = false
@@ -74,8 +73,8 @@ export default function WorkspaceDrop() {
     <div className="pointer-events-none fixed inset-0 z-60 grid place-items-center bg-background/70 p-6 backdrop-blur-xs" aria-hidden="true">
       <div className="grid w-full max-w-md justify-items-center gap-2 rounded-xl border border-dashed border-primary bg-card px-5 py-9 text-center shadow-xl">
         <span className="grid size-10 place-items-center rounded-lg bg-primary/15 text-primary"><Icon name="upload" size={22} /></span>
-        <p className="text-sm font-semibold">{dragging === 'edit' ? '松开以用作编辑原图' : '松开以导入'}</p>
-        <p className="text-xs text-muted-foreground">{dragging === 'edit' ? '拖入单张 PNG、JPEG 或 WebP 图片' : '图片加入当前项目的导入任务，文件夹创建新项目'}</p>
+        <p className="text-sm font-semibold">{dragging === 'edit' ? '松开以添加参考图' : '松开以导入'}</p>
+        <p className="text-xs text-muted-foreground">{dragging === 'edit' ? '支持 PNG、JPEG 或 WebP 图片' : '图片加入当前项目的导入任务，文件夹创建新项目'}</p>
       </div>
     </div>
   )

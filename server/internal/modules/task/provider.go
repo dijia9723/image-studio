@@ -43,9 +43,13 @@ func upstreamClient(timeout time.Duration) *http.Client {
 
 func (r *Runner) generate(ctx context.Context, taskID int64, mdl model.Model, prompt string, p genParams, input model.TaskInput) ([][]byte, error) {
 	if mdl.Provider == modelmodule.Codex {
+		var references []codex.ReferenceImage
+		for _, image := range input.ReferenceImages() {
+			references = append(references, codex.ReferenceImage{Data: image.Data, MIME: image.MIME})
+		}
 		return r.codex.Generate(ctx, codex.Request{
 			Prompt: prompt, Size: p.Size, Count: p.Count, Transparent: p.Background == "transparent",
-			Reference: input.Image, ReferenceMIME: input.MIME,
+			References: references,
 		})
 	}
 	endpoint, err := modelmodule.ParseURL(mdl.BaseURL)
@@ -160,10 +164,15 @@ func (r *Runner) generate(ctx context.Context, taskID int64, mdl model.Model, pr
 }
 
 func encodeImageRequest(body map[string]any, input model.TaskInput, jsonEdits bool) ([]byte, string, error) {
-	if len(input.Image) == 0 || jsonEdits {
-		if len(input.Image) != 0 {
+	images := input.ReferenceImages()
+	if len(images) == 0 || jsonEdits {
+		if len(images) > 0 {
 			// Codex-compatible gateways accept edit images and masks as JSON references.
-			body["images"] = []map[string]string{{"image_url": imageDataURL(input.MIME, input.Image)}}
+			refs := make([]map[string]string, 0, len(images))
+			for _, image := range images {
+				refs = append(refs, map[string]string{"image_url": imageDataURL(image.MIME, image.Data)})
+			}
+			body["images"] = refs
 			if len(input.Mask) != 0 {
 				body["mask"] = map[string]string{"image_url": imageDataURL("image/png", input.Mask)}
 			}
@@ -186,8 +195,14 @@ func encodeImageRequest(body map[string]any, input model.TaskInput, jsonEdits bo
 			return nil, "", err
 		}
 	}
-	if err := writeImagePart(writer, "image", input.MIME, input.Image); err != nil {
-		return nil, "", err
+	imageField := "image"
+	if len(images) > 1 {
+		imageField = "image[]"
+	}
+	for _, image := range images {
+		if err := writeImagePart(writer, imageField, image.MIME, image.Data); err != nil {
+			return nil, "", err
+		}
 	}
 	if len(input.Mask) > 0 {
 		if err := writeImagePart(writer, "mask", "image/png", input.Mask); err != nil {
@@ -218,8 +233,8 @@ func writeImagePart(writer *multipart.Writer, field, mimeType string, data []byt
 
 func (r *Runner) generateGemini(ctx context.Context, taskID int64, endpoint, key string, body map[string]any, prompt string, input model.TaskInput) ([][]byte, error) {
 	parts := []map[string]any{{"text": prompt}}
-	if len(input.Image) > 0 {
-		parts = append(parts, map[string]any{"inlineData": map[string]any{"mimeType": input.MIME, "data": input.Image}})
+	for _, image := range input.ReferenceImages() {
+		parts = append(parts, map[string]any{"inlineData": map[string]any{"mimeType": image.MIME, "data": image.Data}})
 	}
 	body["contents"] = []map[string]any{{"role": "user", "parts": parts}}
 	settings, _ := body["generationConfig"].(map[string]any)
@@ -340,9 +355,10 @@ func dashScopeEndpoint(endpoint *url.URL) string {
 // generateDashScope 调用 DashScope 原生多模态接口，生图和编辑共用同一路由。
 func (r *Runner) generateDashScope(ctx context.Context, taskID int64, endpoint, key, remoteModel string,
 	extras map[string]any, prompt string, p genParams, input model.TaskInput) ([][]byte, error) {
-	content := make([]map[string]any, 0, 2)
-	if len(input.Image) > 0 {
-		content = append(content, map[string]any{"image": imageDataURL(input.MIME, input.Image)})
+	references := input.ReferenceImages()
+	content := make([]map[string]any, 0, len(references)+1)
+	for _, image := range references {
+		content = append(content, map[string]any{"image": imageDataURL(image.MIME, image.Data)})
 	}
 	content = append(content, map[string]any{"text": prompt})
 	parameters := make(map[string]any, len(extras)+2)

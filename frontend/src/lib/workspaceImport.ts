@@ -14,8 +14,9 @@ export type WorkspaceEntries = {
 type ImportOptions = {
   navigate: (path: string, options?: { state?: unknown }) => void
   progress: string | number
-  initial: { projectId: number | null; upload: File | null }
+  initial: { projectId: number | null; upload: File | null; referenceImages: File[] }
   target?: Element | null
+  edit?: boolean
   appendToTaskId?: number
   shouldOpen?: () => boolean
 }
@@ -28,21 +29,22 @@ export function canImport(file: File) {
 // importWorkspaceEntries 将文件和文件夹导入工作台。
 export async function importWorkspaceEntries(
   { files, folders, unreadable }: WorkspaceEntries,
-  { navigate, progress, initial, target, appendToTaskId, shouldOpen }: ImportOptions,
+  { navigate, progress, initial, target, edit, appendToTaskId, shouldOpen }: ImportOptions,
 ) {
   try {
     if (!files.length && !folders.length) {
       throw new Error(unreadable ? '无法读取文件或文件夹' : '未读取到可导入的文件或文件夹')
     }
-    if (target && files.length === 1 && !folders.length && !unreadable) {
+    if ((target || edit) && !folders.length) {
       const state = useStudioStore.getState()
-      if (!target.isConnected || state.mode !== 'edit' || state.projectId !== initial.projectId ||
-        state.upload !== initial.upload || !target.hasAttribute('data-edit-drop-target')) {
+      if (state.mode !== 'edit' || state.projectId !== initial.projectId || state.upload !== initial.upload ||
+        state.referenceImages !== initial.referenceImages || (target && (!target.isConnected || !target.hasAttribute('data-edit-drop-target')))) {
         toast.dismiss(progress)
         return
       }
-      state.stageEditInput(files[0])
-      toast.success('已载入编辑原图', { id: progress })
+      if (unreadable) throw new Error('部分参考图无法读取')
+      state.stageEditReferences(files, { append: true })
+      toast.success(`已添加 ${files.length} 张参考图`, { id: progress })
       return
     }
 
@@ -118,7 +120,7 @@ export async function importWorkspaceEntries(
     if (description) toast.warning(title, { id: progress, description })
     else toast.success(title, { id: progress })
   } catch (error) {
-    toast.error(target ? '读取图片失败' : '导入失败', {
+    toast.error(target || edit ? '读取图片失败' : '导入失败', {
       id: progress,
       description: error instanceof Error ? error.message : '请稍后重试',
     })

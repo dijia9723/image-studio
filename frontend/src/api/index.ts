@@ -190,6 +190,8 @@ export const imageFileUrl = (id: number) => {
   return `${BASE}/api/images/${id}/file${version ? `?v=${version}` : ''}`
 }
 export const MAX_EDIT_IMAGE_BYTES = 20 * 1024 * 1024
+export const MAX_REFERENCE_IMAGES = 5
+export const MAX_REFERENCE_BYTES = 40 * 1024 * 1024
 
 const editImageExtensions = new Map([
   ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'],
@@ -281,14 +283,14 @@ export const endpoints = {
       if (!response.ok) throw new Error('无法下载原始请求体')
       saveBlob(await response.blob(), filename)
     },
-    create: (body: TaskInput, image?: File, mask?: File) => {
-      if (!image) return requestApi.post<TaskRecord>('/api/tasks', body)
+    create: (body: TaskInput, images: File[] = [], mask?: File) => {
+      if (!images.length) return requestApi.post<TaskRecord>('/api/tasks', body)
       const form = new FormData()
       if (body.project_id) form.set('project_id', String(body.project_id))
       form.set('model_id', String(body.model_id))
       form.set('prompt', body.prompt)
       form.set('params', body.params)
-      form.set('image', image)
+      for (const image of images) form.append('image', image)
       if (mask) form.set('mask', mask)
       return request<TaskRecord>('/api/tasks', { method: 'POST', body: form })
     },

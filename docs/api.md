@@ -22,6 +22,21 @@ curl http://127.0.0.1:19724/api/health
 
 `PUT /api/models/order` 和 `PUT /api/providers/order` 接收 `{"ids":[...]}`，按数组顺序保存展示优先级，建议传入当前完整列表。模型列表先按服务商优先级分组，再按服务商内模型优先级排序；服务商列表按自身优先级返回。
 
+## 多参考图生成
+
+向 `POST /api/tasks` 发送 `multipart/form-data`，提交 `model_id`、`prompt`、`params` 和可选的 `project_id`。重复使用 `image` 文件字段，或统一使用 `image[]`。所有参考图按提交顺序进入同一个任务。工作台最多接受 5 张 PNG、JPEG 或 WebP，单张最大 20 MB，总计最大 40 MB。可选的 `mask` 适用于支持蒙版的模型，必须是与第一张参考图同尺寸的透明 PNG。
+
+```bash
+curl http://127.0.0.1:19724/api/tasks \
+  -F 'model_id=-1' \
+  -F 'prompt=保持第 1 张图的主体，参考第 2 张图的灯光' \
+  -F 'params={}' \
+  -F 'image=@subject.png' \
+  -F 'image=@lighting.jpg'
+```
+
+CLI 可重复传入 `--image`，例如 `--image ./subject.png --image ./lighting.jpg`。
+
 ## 本机 Codex 生图
 
 Image Studio 监听回环地址时，会注册 `/v1` 下的本机接口。添加并显示本机 Codex 模型后，可使用 `GET /v1/models` 确认模型 ID，然后向 `POST /v1/images/generations` 提交文生图请求。默认正式版地址为 `http://127.0.0.1:19723/v1`，也可在模型管理中查看实际地址。接口返回的图片位于 `data[].b64_json`。生成请求使用已配置的上游额度。

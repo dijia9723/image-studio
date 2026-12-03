@@ -32,8 +32,14 @@ func runGenerate(args []string) error {
 	complexity := flags.String("complexity", "", "复杂度：low/medium/high")
 	frames := flags.Int("frames", 0, "GIF 帧数 2-16")
 	frameDuration := flags.Int("frame-duration", 0, "GIF 每帧时长 20-2000 毫秒")
-	imagePath := flags.String("image", "", "参考图路径，填写后进入图片编辑")
-	maskPath := flags.String("mask", "", "蒙版 PNG 路径，需与参考图同尺寸")
+	var imagePaths []string
+	flags.Func("image", "参考图路径，可重复指定", func(path string) error {
+		if path != "" {
+			imagePaths = append(imagePaths, path)
+		}
+		return nil
+	})
+	maskPath := flags.String("mask", "", "蒙版 PNG 路径，需与第一张参考图同尺寸")
 	outDir := flags.String("out", ".", "生成图片保存目录")
 	noWait := flags.Bool("no-wait", false, "只创建任务，不等待完成")
 	timeout := flags.Duration("timeout", 30*time.Minute, "等待任务完成的最长时间")
@@ -47,7 +53,7 @@ func runGenerate(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *maskPath != "" && *imagePath == "" {
+	if *maskPath != "" && len(imagePaths) == 0 {
 		return fmt.Errorf("--mask 必须配合 --image 使用")
 	}
 	if *timeout <= 0 {
@@ -77,7 +83,7 @@ func runGenerate(args []string) error {
 		return err
 	}
 
-	task, err := client.createTask(ctx, project.ID, selectedModel.ID, promptText, params, *imagePath, *maskPath)
+	task, err := client.createTask(ctx, project.ID, selectedModel.ID, promptText, params, imagePaths, *maskPath)
 	if err != nil {
 		return err
 	}

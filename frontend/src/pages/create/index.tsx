@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { endpoints, imageFileUrl, type TaskExchange, type TaskRecord } from '@/api'
+import { endpoints, imageFileUrl, MAX_REFERENCE_IMAGES, type TaskExchange, type TaskRecord } from '@/api'
 import { formatTime } from '@/lib/format'
 import { copyImage, imageFileFromResult } from '@/lib/images'
 import { activeTask, isImportTask, taskStatus } from '@/lib/tasks'
@@ -77,6 +77,7 @@ export default function CreatePage() {
   const [exportIds, setExportIds] = useState<number[] | null>(null)
   const editRequest = useRef<AbortController | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const appendInput = useRef(true)
   const recentList = useRef<HTMLDivElement>(null)
   const recentDrag = useRef<{ id: number; startX: number; startY: number; startScroll: number; moved: boolean } | null>(null)
   const suppressRecentClick = useRef(false)
@@ -110,7 +111,7 @@ export default function CreatePage() {
         if (!active || state.projectId !== destination) return
         const appendToTaskId = taskId ?? state.selectedTask ?? undefined
         return importWorkspaceEntries({ files, folders: [], unreadable: 0 }, {
-          initial: { projectId: destination, upload: initial.upload },
+          initial,
           navigate,
           progress: toast.loading('正在粘贴图片…'),
           appendToTaskId,
@@ -168,7 +169,8 @@ export default function CreatePage() {
     }
   }, [navigationKey, navigationState])
 
-  function chooseInput() {
+  function chooseInput(append = true) {
+    appendInput.current = append
     fileInput.current?.click()
   }
 
@@ -261,8 +263,12 @@ export default function CreatePage() {
     }
   }
 
-  async function editImages(items: CanvasImage[]) {
+  async function editImages(items: CanvasImage[], asReferences = false) {
     if (items.length === 0) return
+    if (asReferences && items.length > MAX_REFERENCE_IMAGES) {
+      toast.error(`最多可选择 ${MAX_REFERENCE_IMAGES} 张参考图`)
+      return
+    }
     editRequest.current?.abort()
     const state = useStudioStore.getState()
 
@@ -281,14 +287,15 @@ export default function CreatePage() {
       }
       const latest = useStudioStore.getState()
       if (request.signal.aborted || latest.projectId !== state.projectId || latest.selectedTask !== state.selectedTask ||
-          latest.upload !== state.upload || latest.mode !== state.mode || latest.canvasView !== state.canvasView ||
+          latest.upload !== state.upload || latest.referenceImages !== state.referenceImages ||
+          latest.mode !== state.mode || latest.canvasView !== state.canvasView ||
           latest.modelId !== state.modelId) return
 
       const preferredModelId = items[0].task.model_id
-      const model = inputs.length > 1
+      const model = asReferences ? latest.stageEditReferences(inputs.map(({ file }) => file), { preferredModelId }) : inputs.length > 1
         ? latest.stageEditBatch(inputs, preferredModelId)
         : latest.stageEditInput(inputs[0].file, preferredModelId)
-      toast.success(inputs.length > 1 ? `已载入 ${inputs.length} 张编辑原图` : '已载入编辑原图', {
+      toast.success(asReferences ? `已载入 ${inputs.length} 张参考图` : inputs.length > 1 ? `已载入 ${inputs.length} 张编辑原图` : '已载入编辑原图', {
         description: model ? undefined : '请在模型管理启用支持图片编辑的模型',
       })
     } catch (error) {
@@ -600,7 +607,10 @@ export default function CreatePage() {
             </ToggleGroup>}
             {selectedImages.length > 0 && <div className="ml-auto flex shrink-0 items-center gap-1.5">
               {multiSelected && <span role="status" className="text-xs tabular-nums text-muted-foreground">已选 {selectedImages.length} 张</span>}
-              <Button size="sm" aria-label={editLabel} title={editLabel} onClick={() => void editImages(selectedImages)} disabled={readingSelection}>
+              {multiSelected && <Button size="sm" aria-label="用作参考图" title="用作参考图" onClick={() => void editImages(selectedImages, true)} disabled={readingSelection}>
+                <Icon name="image" size={14} /><span className="lg:max-xl:sr-only">用作参考图</span>
+              </Button>}
+              <Button size="sm" variant={multiSelected ? 'outline' : 'default'} aria-label={editLabel} title={editLabel} onClick={() => void editImages(selectedImages)} disabled={readingSelection}>
                 <Icon name="wand" size={14} /><span className={cn(compactResultActions && 'lg:max-xl:sr-only')}>{editLabel}</span>
               </Button>
               <Button variant="outline" size="sm" aria-label={exportLabel} title={exportLabel} onClick={() => setExportIds(visibleSelection)}>
@@ -618,12 +628,12 @@ export default function CreatePage() {
               {inputUrl ? <MaskCanvas src={inputUrl} enableMask={enableMask} /> : (
                 <div className="mx-auto grid max-w-md justify-items-center gap-3 text-center">
                   <span className="grid size-12 place-items-center rounded-xl border border-border bg-card text-primary"><Icon name="image" size={22} /></span>
-                  <h2 className="text-sm font-medium">添加要编辑的图片</h2>
-                  <p className="text-xs text-muted-foreground">可拖入一张 PNG、JPEG 或 WebP，最大 20 MB</p>
+                  <h2 className="text-sm font-medium">添加参考图</h2>
+                  <p className="text-xs text-muted-foreground">可拖入最多 {MAX_REFERENCE_IMAGES} 张 PNG、JPEG 或 WebP，单张最大 20 MB</p>
                   <div className="flex flex-wrap justify-center gap-2">
-                    <Button size="sm" onClick={chooseInput}><Icon name="upload" size={14} />选择本地图片</Button>
-                    {selectedImages.length > 0 && <Button size="sm" variant="outline" onClick={() => void editImages(selectedImages)} disabled={readingSelection}>
-                      {readingSelection ? '读取图片中…' : multiSelected ? `使用所选 ${selectedImages.length} 张` : '使用当前结果'}
+                    <Button size="sm" onClick={() => chooseInput()}><Icon name="upload" size={14} />选择本地图片</Button>
+                    {selectedImages.length > 0 && <Button size="sm" variant="outline" onClick={() => void editImages(selectedImages, multiSelected)} disabled={readingSelection}>
+                      {readingSelection ? '读取图片中…' : multiSelected ? `用所选 ${selectedImages.length} 张作参考` : '使用当前结果'}
                     </Button>}
                   </div>
                 </div>
@@ -714,13 +724,13 @@ export default function CreatePage() {
         </div>
       </section>
       <ControlPanel inputUrl={inputUrl} onChooseInput={chooseInput} />
-      <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => {
-        const file = event.currentTarget.files?.[0]
+      <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={(event) => {
+        const files = Array.from(event.currentTarget.files ?? [])
         event.currentTarget.value = ''
-        if (!file) return
+        if (!files.length) return
         editRequest.current?.abort()
         try {
-          useStudioStore.getState().stageEditInput(file)
+          useStudioStore.getState().stageEditReferences(files, { append: appendInput.current })
         } catch (error) {
           toast.error(error instanceof Error ? error.message : '无法读取图片')
         }

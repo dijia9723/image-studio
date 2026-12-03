@@ -59,12 +59,16 @@ func New(timeout time.Duration, maxConcurrent int) *Client {
 }
 
 type Request struct {
-	Prompt        string
-	Size          string
-	Transparent   bool
-	Count         int
-	Reference     []byte
-	ReferenceMIME string
+	Prompt      string
+	Size        string
+	Transparent bool
+	Count       int
+	References  []ReferenceImage
+}
+
+type ReferenceImage struct {
+	Data []byte
+	MIME string
 }
 
 func (c *Client) Generate(ctx context.Context, req Request) ([][]byte, error) {
@@ -95,15 +99,17 @@ func (c *Client) generate(ctx context.Context, req Request) ([][]byte, error) {
 	if req.Transparent {
 		instructions += " Request a transparent background from the image generation tool."
 	}
-	if len(req.Reference) != 0 {
-		switch req.ReferenceMIME {
+	for _, image := range req.References {
+		switch image.MIME {
 		case "image/png", "image/jpeg", "image/webp":
 		default:
 			return nil, errors.New("Codex 编辑仅支持 PNG、JPEG 和 WebP 参考图")
 		}
-		reference := "data:" + req.ReferenceMIME + ";base64," + base64.StdEncoding.EncodeToString(req.Reference)
+		reference := "data:" + image.MIME + ";base64," + base64.StdEncoding.EncodeToString(image.Data)
 		input = append(input, map[string]string{"type": "image", "url": reference})
-		instructions += " Edit the attached reference by passing num_last_images_to_include=1 to the image generation tool."
+	}
+	if len(req.References) > 0 {
+		instructions += fmt.Sprintf(" Use the attached reference images by passing num_last_images_to_include=%d to the image generation tool.", len(req.References))
 	}
 
 	conn, closeConn, err := connect(ctx)

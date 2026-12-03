@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { endpoints, type ModelConfig, type ProjectRecord, type TaskRecord } from '@/api'
+import { endpoints, MAX_REFERENCE_BYTES, MAX_REFERENCE_IMAGES, type ModelConfig, type ProjectRecord, type TaskRecord } from '@/api'
 import { editInputError } from '@/lib/images'
 
 type Preferences = { size: string; quality: string; format: string }
@@ -43,6 +43,7 @@ type StudioState = ComposerDraft & {
   canvasView: 'results' | 'input'
   drafts: Partial<Record<StudioMode, ComposerDraft>>
   upload: File | null
+  referenceImages: File[]
   mask: File | null
   batchInputs: BatchInput[]
   models: ModelConfig[]
@@ -61,9 +62,11 @@ type StudioState = ComposerDraft & {
   setProject: (id: number) => void
   openTask: (projectId: number, taskId?: number) => void
   stageEditInput: (file: File, preferredModelId?: number) => ModelConfig | undefined
+  stageEditReferences: (files: File[], options?: { append?: boolean; preferredModelId?: number }) => ModelConfig | undefined
   stageEditBatch: (inputs: Omit<BatchInput, 'mask'>[], preferredModelId?: number) => ModelConfig | undefined
   selectBatchInput: (id: number) => void
   removeEditInput: () => void
+  removeReferenceImage: (index: number) => void
   init: () => Promise<void>
   refresh: () => Promise<void>
   refreshModels: () => Promise<void>
@@ -125,6 +128,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   canvasView: 'results',
   drafts: {},
   upload: null,
+  referenceImages: [],
   mask: null,
   batchInputs: [],
   models: [],
@@ -163,14 +167,23 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       if (get().projectId === projectId) set({ error: error instanceof Error ? error.message : '加载项目任务失败' })
     })
   },
-  stageEditInput: (file, preferredModelId) => {
-    const error = editInputError(file)
-    if (error) throw new Error(error)
-
+  stageEditInput: (file, preferredModelId) => get().stageEditReferences([file], { preferredModelId }),
+  stageEditReferences: (files, { append = false, preferredModelId } = {}) => {
     const state = get()
+    const original = append && state.batchInputs.length === 0 ? state.upload : null
+    const images = original ? [original, ...state.referenceImages, ...files] : files
+    if (images.length > MAX_REFERENCE_IMAGES) throw new Error(`最多可上传 ${MAX_REFERENCE_IMAGES} 张参考图`)
+    for (const file of files) {
+      const error = editInputError(file)
+      if (error) throw new Error(files.length > 1 ? `${file.name}：${error}` : error)
+    }
+    if (images.reduce((total, image) => total + image.size, 0) > MAX_REFERENCE_BYTES) {
+      throw new Error('参考图总大小最大 40 MB')
+    }
     const { model, patch } = switchDraft(state, 'edit', preferredModelId)
     set({
-      ...patch, canvasView: 'input', upload: file, mask: null, batchInputs: [], error: '',
+      ...patch, canvasView: 'input', upload: images[0] ?? null, referenceImages: images.slice(1),
+      mask: original ? state.mask : null, batchInputs: [], error: '',
     })
     return model
   },
@@ -183,7 +196,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const { model, patch } = switchDraft(get(), 'edit', preferredModelId)
     set({
       ...patch, canvasView: 'input', upload: inputs[0].file, mask: null,
-      batchInputs: inputs.map((input) => ({ ...input, mask: null })), error: '',
+      batchInputs: inputs.map((input) => ({ ...input, mask: null })), referenceImages: [], error: '',
     })
     return model
   },
@@ -196,6 +209,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   }),
   removeEditInput: () => set((state) => {
+    if (state.referenceImages.length > 0) {
+      const [upload, ...referenceImages] = state.referenceImages
+      return { upload, referenceImages, mask: null, canvasView: 'input', error: '' }
+    }
     const remaining = state.batchInputs.filter(({ file }) => file !== state.upload)
     return {
       batchInputs: remaining.length > 1 ? remaining : [],
@@ -204,6 +221,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       canvasView: 'input', error: '',
     }
   }),
+  removeReferenceImage: (index) => set((state) => ({
+    referenceImages: state.referenceImages.filter((_, position) => position !== index), error: '',
+  })),
   init: async () => {
     try {
       await get().refreshModels()
@@ -299,14 +319,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         ? await endpoints.tasks.batchEdit(body, state.batchInputs.map(({ id, file, mask }) => ({
           id, mask: includeMask ? (file === state.upload ? state.mask : mask) : null,
         })))
-        : [await endpoints.tasks.create(body, editing ? state.upload ?? undefined : undefined, includeMask ? state.mask ?? undefined : undefined)]
+        : [await endpoints.tasks.create(body, editing && state.upload ? [state.upload, ...state.referenceImages] : [],
+          includeMask ? state.mask ?? undefined : undefined)]
       const ids = new Set(tasks.map(({ id }) => id))
       refreshSequence++
       set((current) => current.projectId !== state.projectId ? current : {
         tasks: [...tasks].reverse().concat(current.tasks.filter((item) => !ids.has(item.id))),
         balance: current.balance - tasks.reduce((sum, task) => sum + (task.credits_charged ?? 0), 0),
         ...(current.mode === state.mode && current.canvasView === state.canvasView &&
-          current.selectedTask === state.selectedTask && current.upload === state.upload
+          current.selectedTask === state.selectedTask && current.upload === state.upload && current.referenceImages === state.referenceImages
           ? { selectedTask: tasks[0]?.id ?? null, canvasView: 'results' } : {}),
       })
       void get().refreshProjects().catch(() => undefined)
