@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -297,7 +298,7 @@ func TestCustomGIFAndBuiltinRefund(t *testing.T) {
 
 func TestGIFEditKeepsActualOutputFormats(t *testing.T) {
 	const gateway = "http://cn.iotwq.top/v1"
-	const params = `{"format":"gif","size":"auto","count":3,"frame_count":2,"frame_duration_ms":120}`
+	const params = `{"format":"gif","size":"auto","count":1,"frame_count":2,"frame_duration_ms":120}`
 	source := image.NewRGBA(image.Rect(0, 0, 16, 16))
 	var pngPhoto, jpegPhoto bytes.Buffer
 	if err := png.Encode(&pngPhoto, source); err != nil {
@@ -318,7 +319,7 @@ func TestGIFEditKeepsActualOutputFormats(t *testing.T) {
 		if r.Host != "cn.iotwq.top" || r.URL.Path != "/v1/images/edits" {
 			t.Errorf("unexpected upstream %s%s", r.Host, r.URL.Path)
 		}
-		for field, want := range map[string]string{"output_format": "gif", "n": "3", "frame_count": "2", "frame_duration_ms": "120"} {
+		for field, want := range map[string]string{"output_format": "gif", "n": "1", "frame_count": "2", "frame_duration_ms": "120"} {
 			if got := r.FormValue(field); got != want {
 				t.Errorf("%s=%q, want %q", field, got, want)
 			}
@@ -381,6 +382,95 @@ func TestGIFEditKeepsActualOutputFormats(t *testing.T) {
 				if err != nil || result.Format != want.format || filepath.Ext(result.FileName) != "."+want.format || !bytes.Equal(data, want.data) {
 					t.Fatalf("original %s not preserved: %+v, %v", want.format, result, err)
 				}
+			}
+		})
+	}
+}
+
+func TestSeedreamEditParameterFallback(t *testing.T) {
+	const prompt = "brighten the image"
+	var photo bytes.Buffer
+	if err := png.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, provider, code, param, params string
+		attempts                            int32
+		ok                                  bool
+	}{
+		{"generic parameter error", modelmodule.Compatible, "invalid_parameter", "", `{"size":"2304x4096"}`, 2, true},
+		{"explicit size error", modelmodule.GPTImage, "invalid_parameter", "size", `{"size":"2304x4096","quality":"auto","format":"png"}`, 2, true},
+		{"retry also rejected", modelmodule.Compatible, "invalid_parameter", "", `{"size":"2304x4096"}`, 2, false},
+		{"no optional fields", modelmodule.Compatible, "invalid_parameter", "", `{}`, 1, false},
+		{"invalid image", modelmodule.Compatible, "invalid_parameter", "image", `{"size":"2304x4096"}`, 1, false},
+		{"moderation rejected", modelmodule.GPTImage, "content_policy_violation", "", `{"size":"2304x4096","moderation":"auto"}`, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempt := calls.Add(1)
+				if r.URL.Path != "/v1/images/edits" || r.FormValue("model") != "seedream-5.0-lite-x" || r.FormValue("prompt") != prompt || r.FormValue("n") != "1" {
+					t.Error("edit request lost required parameters")
+				}
+				if part, _, err := r.FormFile("image"); err != nil {
+					t.Error(err)
+				} else {
+					data, err := io.ReadAll(part)
+					_ = part.Close()
+					if err != nil || !bytes.Equal(data, photo.Bytes()) {
+						t.Error("reference image changed")
+					}
+				}
+				if attempt == 1 && tc.params != `{}` && r.FormValue("size") != "2304x4096" {
+					t.Error("first attempt omitted the requested size")
+				}
+				if attempt > 1 {
+					if _, ok := r.MultipartForm.Value["size"]; ok {
+						t.Error("fallback still specified a size")
+					}
+					if tc.param == "size" && (r.FormValue("output_format") != "png" || r.FormValue("quality") != "auto") {
+						t.Error("fallback changed unrelated parameters")
+					}
+					if tc.ok {
+						_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string][]byte{{"b64_json": photo.Bytes()}}})
+						return
+					}
+				}
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": tc.code, "param": tc.param, "message": fmt.Sprint("attempt ", attempt)}})
+			}))
+			defer upstream.Close()
+			service, runner, _ := setup(t, config.GenerationConfig{})
+			ctx := t.Context()
+			mdl, err := service.models.Save(ctx, 0, modelmodule.Input{
+				Name: "Seedream Lite X", RemoteModel: "seedream-5.0-lite-x", Provider: tc.provider,
+				BaseURL: upstream.URL, SupportsEdit: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			item, err := service.Create(ctx, 0, mdl.ID, prompt, tc.params, model.TaskInput{Image: photo.Bytes(), MIME: "image/png"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runNextTask(t, ctx, runner)
+			item, err = service.Get(ctx, item.ID)
+			if err != nil || calls.Load() != tc.attempts {
+				t.Fatalf("got %d attempts and error %v; want %d attempts", calls.Load(), err, tc.attempts)
+			}
+			var exchange model.TaskExchange
+			if err := runner.db.First(&exchange, "task_id = ?", item.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if tc.attempts > 1 && strings.Contains(exchange.RequestPreview, `"name": "size"`) {
+				t.Fatal("diagnostics still show the original request")
+			}
+			if tc.ok {
+				if item.Status != model.TaskSucceeded || len(item.ImageIDs) != 1 || exchange.ResponseStatus != http.StatusOK {
+					t.Fatalf("fallback did not succeed: %s %q (HTTP %d)", item.Status, item.Error, exchange.ResponseStatus)
+				}
+			} else if item.Status != model.TaskFailed || item.Error != fmt.Sprintf("上游 HTTP 400 attempt %d", tc.attempts) || exchange.ResponseStatus != http.StatusBadRequest {
+				t.Fatalf("last error not preserved: %s %q (HTTP %d)", item.Status, item.Error, exchange.ResponseStatus)
 			}
 		})
 	}

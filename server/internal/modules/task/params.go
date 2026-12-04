@@ -24,6 +24,8 @@ type genParams struct {
 	FrameDuration int    `json:"frame_duration_ms,omitempty"`
 }
 
+const maxGenerationImages = 4
+
 var imageSize = regexp.MustCompile(`^([1-9][0-9]{0,4})x([1-9][0-9]{0,4})$`)
 
 func parseParams(raw string, mdl model.Model, input model.TaskInput) (genParams, error) {
@@ -46,7 +48,7 @@ func validateParams(p genParams, mdl model.Model, input model.TaskInput) (genPar
 	if p.Count == 0 {
 		p.Count = 1
 	}
-	if p.Count < 1 || p.Count > 4 || (mdl.Provider == modelmodule.Gemini && p.Count != 1) {
+	if p.Count < 1 || p.Count > maxGenerationImages || (mdl.Provider == modelmodule.Gemini && p.Count != 1) {
 		return p, invalid("生成数量超出模型支持范围")
 	}
 	if len(input.Image) != 0 && !mdl.SupportsEdit {

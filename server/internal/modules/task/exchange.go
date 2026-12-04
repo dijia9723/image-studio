@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"image-studio/server/internal/model"
 )
@@ -80,7 +81,8 @@ func (r *Runner) recordRequest(ctx context.Context, taskID int64, endpoint, auth
 		TaskID: taskID, URL: endpoint, AuthHeader: authHeader, RequestContentType: contentType,
 		RequestBody: body, RequestPreview: exchangePreview(body, contentType, secret),
 	}
-	if err := r.db.WithContext(ctx).Create(&exchange).Error; err != nil {
+	// One exchange per task: a compatibility retry replaces the previous attempt.
+	if err := r.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&exchange).Error; err != nil {
 		r.logger.Warn("无法保存任务请求", "task_id", taskID, "error", err)
 		return false
 	}

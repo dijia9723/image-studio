@@ -14,6 +14,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -123,11 +124,17 @@ func (r *Runner) generate(ctx context.Context, taskID int64, mdl model.Model, pr
 		return nil, errors.New("请在模型配置中启用 GIF")
 	}
 
-	data, contentType, err := encodeImageRequest(body, input, mdl.JSONImageEdits)
-	if err != nil {
-		return nil, err
+	send := func() ([]byte, error) {
+		data, contentType, err := encodeImageRequest(body, input, mdl.JSONImageEdits)
+		if err != nil {
+			return nil, err
+		}
+		return r.post(ctx, taskID, endpoint.String(), "Authorization", bearer(mdl.APIKey), contentType, data)
 	}
-	response, err := r.post(ctx, taskID, endpoint.String(), "Authorization", bearer(mdl.APIKey), contentType, data)
+	response, err := send()
+	if err != nil && ctx.Err() == nil && operation == "edits" && mdl.RemoteModel == "seedream-5.0-lite-x" && seedreamEditFallback(body, err) {
+		response, err = send()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -140,11 +147,12 @@ func (r *Runner) generate(ctx context.Context, taskID int64, mdl model.Model, pr
 	if err := json.Unmarshal(response, &parsed); err != nil {
 		return nil, errors.New("上游未返回有效的图片响应")
 	}
-	if len(parsed.Data) != p.Count {
+	if len(parsed.Data) < p.Count {
 		return nil, fmt.Errorf("上游返回 %d 张图片，任务请求了 %d 张", len(parsed.Data), p.Count)
 	}
-	var images [][]byte
-	for _, item := range parsed.Data {
+	limit := min(len(parsed.Data), maxGenerationImages)
+	images := make([][]byte, 0, limit)
+	for _, item := range parsed.Data[:limit] {
 		var data []byte
 		var err error
 		switch {
@@ -161,6 +169,34 @@ func (r *Runner) generate(ctx context.Context, taskID int64, mdl model.Model, pr
 		images = append(images, data)
 	}
 	return images, nil
+}
+
+// Retry only if the gateway rejected a field we can fall back to a default for.
+func seedreamEditFallback(body map[string]any, err error) bool {
+	var failure *upstreamHTTPError
+	if !errors.As(err, &failure) || failure.status != http.StatusBadRequest || failure.code != "invalid_parameter" {
+		return false
+	}
+	fields := make([]string, 0, 4)
+	if _, ok := body["size"]; ok {
+		fields = append(fields, "size")
+	}
+	for _, field := range []string{"quality", "background", "moderation"} {
+		if body[field] == "auto" {
+			fields = append(fields, field)
+		}
+	}
+	if failure.param != "" {
+		if !slices.Contains(fields, failure.param) {
+			return false
+		}
+		delete(body, failure.param)
+		return true
+	}
+	for _, field := range fields {
+		delete(body, field)
+	}
+	return len(fields) > 0
 }
 
 func encodeImageRequest(body map[string]any, input model.TaskInput, jsonEdits bool) ([]byte, string, error) {
@@ -412,9 +448,12 @@ func (r *Runner) generateDashScope(ctx context.Context, taskID int64, endpoint, 
 				return nil, err
 			}
 			images = append(images, data)
+			if len(images) == maxGenerationImages {
+				return images, nil
+			}
 		}
 	}
-	if len(images) != p.Count {
+	if len(images) < p.Count {
 		return nil, fmt.Errorf("上游返回 %d 张图片，任务请求了 %d 张", len(images), p.Count)
 	}
 	return images, nil
@@ -430,6 +469,17 @@ func bearer(key string) string {
 		return ""
 	}
 	return "Bearer " + key
+}
+
+type upstreamHTTPError struct {
+	status  int
+	message string
+	code    string
+	param   string
+}
+
+func (e *upstreamHTTPError) Error() string {
+	return strings.TrimSpace(fmt.Sprintf("上游 HTTP %d %s", e.status, e.message))
 }
 
 func (r *Runner) post(ctx context.Context, taskID int64, endpoint, authHeader, auth, contentType string, data []byte) ([]byte, error) {
@@ -470,8 +520,8 @@ func (r *Runner) post(ctx context.Context, taskID int64, endpoint, authHeader, a
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		responseBody, _ = io.ReadAll(io.LimitReader(response.Body, 64<<10))
 		var failure struct {
-			Error   struct{ Message string } `json:"error"`
-			Message string                   `json:"message"`
+			Error   struct{ Message, Code, Param string } `json:"error"`
+			Message string                                `json:"message"`
 		}
 		_ = json.NewDecoder(bytes.NewReader(responseBody)).Decode(&failure)
 		msg := failure.Error.Message
@@ -481,7 +531,7 @@ func (r *Runner) post(ctx context.Context, taskID int64, endpoint, authHeader, a
 		if auth != "" {
 			msg = strings.ReplaceAll(msg, strings.TrimPrefix(auth, "Bearer "), "[已隐藏]")
 		}
-		return nil, fmt.Errorf("上游 HTTP %d %s", response.StatusCode, msg)
+		return nil, &upstreamHTTPError{status: response.StatusCode, message: msg, code: failure.Error.Code, param: failure.Error.Param}
 	}
 	responseBody, err = readLimited(response.Body, 4*maxImageBytes*4/3+(1<<20))
 	return responseBody, err

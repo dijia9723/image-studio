@@ -121,7 +121,7 @@ func (r *Runner) codexImageGeneration(c *gin.Context) {
 	count := 1
 	if input.Count != nil {
 		count = *input.Count
-		if count < 1 || count > 4 {
+		if count < 1 || count > maxGenerationImages {
 			codexAPIError(c, http.StatusBadRequest, "invalid_request_error", "n 请填写 1 到 4")
 			return
 		}
